@@ -74,3 +74,11 @@ Mốc này thay thế cơ chế flush mỗi 5 phút ở phiên bản trước.
 - Header có hai hàng điều khiển căn phải. Mỗi thẻ có ba khung bo góc, tốc độ dùng Consolas, biểu đồ hai đường giữ 30 mẫu gần nhất và tỷ lệ đọc/ghi phiên. Khung tích lũy chiếm cả chiều rộng để mỗi kỳ nằm trên một dòng.
 - Lịch sử có năm cột và nền xen kẽ theo ngày. Đồng hồ phiên chung nằm trên Header.
 - 29 kiểm thử pytest đạt và compileall src thành công. Kiểm thử Tk trên Linux với cửa sổ 1920×1010, bốn ổ giả lập và bảng lịch sử đang mở đã kiểm tra cả bốn palette, hai đường biểu đồ, lựa chọn lưu trong SQLite, độ rộng các dòng và mép dưới của thẻ thứ tư. Kích thước thẻ đo được là 917×248 pixel. DPI và font Windows cần xác nhận trên máy thật.
+
+## Theo dõi tiến trình
+
+- Bộ lấy mẫu Win32 giữ delta GetProcessIoCounters trong RAM theo PID và thời điểm tạo. Giữ tổng của tiến trình đã kết thúc, ngừng tính tốc độ của nó.
+- Admin mở Kernel DiskIo qua binding ctypes pywintrace ở chế độ real-time, không đặt đường dẫn ETL. Khi logger đang thuộc công cụ khác, hiển thị lý do và tiếp tục nguồn Cached. Khi thoát, đóng phiên do app mở.
+- Đối chiếu DiskNumber/ByteOffset với extent phân vùng. Hiển thị Disk N cho phạm vi chưa ánh xạ. PID/thread không khớp mẫu Toolhelp ghi vào nhóm chưa xác định. Cached có thể bao gồm cả thiết bị và mạng. Ghi qua cache manager có thể được Windows quy cho tiến trình hệ thống.
+- Tab có lọc nguồn, ổ, hoạt động, tìm kiếm, sắp xếp và ghim. Luồng nền duy trì bộ đếm khi ẩn bảng. Dữ liệu tiến trình chỉ nằm trên RAM.
+- Kiểm thử Linux bao phủ delta, tái sử dụng PID, bộ lọc và phạm vi phân vùng. ETW thực tế, quyền truy cập, hiệu năng và lượng Event Log cần xác nhận trên Windows.

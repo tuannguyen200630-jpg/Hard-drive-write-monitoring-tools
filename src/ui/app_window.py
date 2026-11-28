@@ -8,6 +8,8 @@ import customtkinter as ctk
 from .drive_card import DriveCard, label
 from .tray_icon import Tray
 from .runtime import Runtime
+from ..core.process_io import ProcessMonitor
+from .process_view import ProcessView
 from . import startup
 from .windows_session import SessionHook
 from .dashboard import format_duration
@@ -97,6 +99,14 @@ class App(ctk.CTk):
                          button_color='muted', button_hover_color='text')
         self.colors.bind(self.panel, fg_color='bg', scrollbar_button_color='border',
                          scrollbar_button_hover_color='muted')
+        self.process_monitor = ProcessMonitor(is_admin)
+        self.process_view = ProcessView(self, self.process_monitor)
+        self.process_visible = False
+        tabs = ctk.CTkFrame(header, fg_color='transparent')
+        tabs.grid(row=2, column=0, columnspan=2, sticky='w', pady=(5, 0))
+        self.button(tabs, 'Tổng quan Ổ cứng', lambda: self.switch_view(False), 0, 145)
+        self.process_tab = self.button(tabs, 'Tiến trình (Disk I/O)', lambda: self.switch_view(True), 1, 170)
+        self.process_count = None
         self.apply_theme()
         try:
             self.tray = Tray(self.events)
@@ -124,6 +134,7 @@ class App(ctk.CTk):
         ctk.set_appearance_mode('light' if self.theme_name == 'Trắng tinh gọn' else 'dark')
         self.configure(fg_color=palette.bg)
         self.colors.apply(palette)
+        self.process_view.theme(palette)
         for card in self.cards.values():
             card.apply_theme(palette)
         if self.history_window and self.history_window.winfo_exists():
@@ -168,6 +179,7 @@ class App(ctk.CTk):
             messagebox.showerror('Khởi động cùng Windows', str(exc), parent=self)
 
     def refresh_disks(self):
+        self.process_monitor.refresh_requested.set()
         self.refresh_button.configure(state='disabled')
         self.runtime.command('refresh')
 
@@ -213,13 +225,31 @@ class App(ctk.CTk):
         self.lift()
         self.render_latest(force=True)
 
+    def switch_view(self, processes):
+        self.process_visible = processes
+        if processes:
+            self.panel.grid_remove()
+            self.process_view.grid(row=1,column=0,sticky='nsew',padx=16)
+        else:
+            self.process_view.grid_remove()
+            self.panel.grid()
+        self.render_latest(force=True)
+
     def render_latest(self, force=False):
         if self.hidden:
             return
         revision, (rows, status, health, elapsed) = self.runtime.latest()
+        with self.process_monitor.lock:
+            count = len(self.process_monitor.ledger.prev)
+        if count != self.process_count:
+            self.process_count = count
+            self.process_tab.configure(text=f'Tiến trình (Disk I/O) · {count}')
+        if self.process_visible:
+            self.process_view.refresh(rows)
         if force or revision != self.rendered_revision:
             self.session_clock.configure(text=f'Phiên hiện tại ({format_duration(elapsed)})')
-            self.render(rows, status, health)
+            if not self.process_visible:
+                self.render(rows, status, health)
             self.rendered_revision = revision
 
     def drain(self):
@@ -307,4 +337,5 @@ class App(ctk.CTk):
             self.session_hook.close()
         if self.tray:
             self.tray.stop()
+        self.process_monitor.close()
         self.destroy()

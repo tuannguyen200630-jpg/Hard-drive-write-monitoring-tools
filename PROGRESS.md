@@ -82,3 +82,10 @@ Mốc này thay thế cơ chế flush mỗi 5 phút ở phiên bản trước.
 - Đối chiếu DiskNumber/ByteOffset với extent phân vùng. Hiển thị Disk N cho phạm vi chưa ánh xạ. PID/thread không khớp mẫu Toolhelp ghi vào nhóm chưa xác định. Cached có thể bao gồm cả thiết bị và mạng. Ghi qua cache manager có thể được Windows quy cho tiến trình hệ thống.
 - Tab có lọc nguồn, ổ, hoạt động, tìm kiếm, sắp xếp và ghim. Luồng nền duy trì bộ đếm khi ẩn bảng. Dữ liệu tiến trình chỉ nằm trên RAM.
 - Kiểm thử Linux bao phủ delta, tái sử dụng PID, bộ lọc và phạm vi phân vùng. ETW thực tế, quyền truy cập, hiệu năng và lượng Event Log cần xác nhận trên Windows.
+
+## ATA SMART cho SATA SSD và HDD
+
+- Khi chạy Admin, quét ATA ở startup và Làm mới. Handle mở riêng để gửi SMART READ DATA (command B0h, feature D0h), đóng ngay sau truy vấn. Dùng SMART_RCV_DRIVE_DATA trước, ATA_PASS_THROUGH data-in nếu cần. Bộ đếm hiệu năng vẫn dùng handle query-only.
+- Kiểm tra kích thước và checksum trang SMART, giải mã raw48. F1/F2 dùng sector 512 byte theo quy ước mặc định; profile Z400s 128 GB dùng GiB theo smartmontools drivedb. F6/F5 là fallback sector; cách diễn giải phụ thuộc firmware. Không suy ra byte ghi host từ chỉ số hao mòn AD/E9 hay đổi đơn vị chỉ dựa vào độ lớn.
+- Thử Get-StorageReliabilityCounter một lần khi startup nếu driver không trả trang ATA. Chỉ lấy ReadBytesTotal/WriteBytesTotal nếu provider cung cấp và khớp serial. HDD hiển thị giờ bật và nhiệt độ khi có, nếu thiếu cả hai hiển thị Không hỗ trợ (HDD).
+- Kiểm thử parser và mô phỏng AHCI fallback trên Linux. Cần đối chiếu CrystalDiskInfo/smartctl trên từng firmware, đặc biệt đơn vị host writes của Dahua C800 lite. Chưa đo Event Log hoặc kiểm thử driver Windows thật.

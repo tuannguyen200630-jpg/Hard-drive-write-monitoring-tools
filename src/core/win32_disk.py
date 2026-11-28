@@ -1,6 +1,8 @@
 """Only DISK_PERFORMANCE is polled. Discovery/health are explicit slow paths."""
 import ctypes as c
 from ctypes import wintypes as w
+from dataclasses import dataclass
+import re
 import json
 import struct
 import subprocess
@@ -18,8 +20,100 @@ class Performance(c.Structure):
     _fields_ = [(n, c.c_int64) for n in ('read', 'write', 'read_time', 'write_time', 'idle_time')] + [(n, DWORD) for n in ('reads', 'writes', 'queue', 'splits')] + [('query_time', c.c_int64), ('number', DWORD), ('manager', c.c_uint16 * 8)]
 
 
+SMART_RCV_DRIVE_DATA = 0x0007C088
+IOCTL_ATA_PASS_THROUGH = 0x0004D02C
+
+
+@dataclass(frozen=True)
+class AtaHealth:
+    read: int | None = None
+    write: int | None = None
+    hours: int | None = None
+    temperature: int | None = None
+
+
+def decode_ata_smart(page, model='', kind='SSD'):
+    if len(page) != 512 or not any(page[:2]) or sum(page) % 256:
+        return None
+    attrs = {page[i]: int.from_bytes(page[i+5:i+11], 'little')
+             for i in range(2, 362, 12) if page[i] not in (0, 255)}
+    if kind.upper() == 'HDD':
+        temp = attrs.get(194)
+        if 9 in attrs or temp is not None:
+            return AtaHealth(hours=attrs.get(9), temperature=None if temp is None else temp & 255)
+        return None
+    # smartmontools drivedb: Z400s uses GiB; 173 counts erase cycles,
+    # 233 can count NAND writes, neither measures host writes on this model.
+    gib = re.search(r'Z400s|SD8S[BFN]AT128G1(?:00|12)2', model or '', re.I)
+    unit = 2**30 if gib else 512
+    def count(primary, alternate):
+        if primary in attrs:
+            return attrs[primary] * unit
+        if alternate in attrs:
+            return attrs[alternate] * 512
+        return None
+    read, write = count(242, 245), count(241, 246)
+    return AtaHealth(read, write) if read is not None or write is not None else None
+
+
+class AtaPassThrough(c.Structure):
+    _fields_ = [('length', c.c_uint16), ('flags', c.c_uint16),
+                ('address', c.c_uint8 * 4), ('transfer', DWORD), ('timeout', DWORD),
+                ('reserved', DWORD), ('offset', c.c_size_t),
+                ('previous', c.c_uint8 * 8), ('current', c.c_uint8 * 8)]
+
+
+def ata_page(api, disk):
+    handle = api.CreateFileW(r'\\.\PhysicalDrive' + str(disk.index), 0xC0000000, 3, None, 3, 0, None)
+    if handle in (None, c.c_void_p(-1).value):
+        return None
+    try:
+        registers = bytes((0xD0, 1, 1, 0x4F, 0xC2, 0xA0 | ((disk.index & 1) << 4), 0xB0, 0))
+        request = struct.pack('<I8sB19x', 512, registers, disk.index & 255)
+        output = c.create_string_buffer(528)
+        size = DWORD()
+        if api.DeviceIoControl(handle, SMART_RCV_DRIVE_DATA, request, len(request), output, 528, c.byref(size), None):
+            if size.value == 528 and output.raw[4] == 0 and int.from_bytes(output.raw[:4], 'little') == 512:
+                page = output.raw[16:]
+                if any(page[:2]) and not sum(page) % 256:
+                    return page
+        header = c.sizeof(AtaPassThrough)
+        packet = c.create_string_buffer(header + 512)
+        task = AtaPassThrough.from_buffer(packet)
+        task.length, task.flags, task.transfer, task.timeout, task.offset = header, 2, 512, 3, header
+        task.current[:] = registers
+        if api.DeviceIoControl(handle, IOCTL_ATA_PASS_THROUGH, packet, len(packet), packet, len(packet), c.byref(size), None):
+            if size.value == len(packet) and task.transfer == 512 and not task.current[6] & 0x21:
+                page = packet.raw[header:]
+                if any(page[:2]) and not sum(page) % 256:
+                    return page
+    finally:
+        api.CloseHandle(handle)
+    return None
+
+
+def reliability_totals():
+    # Some provider extensions expose byte totals. Standard error counters are
+    # not traffic totals. Match the physical disk by serial, never by model.
+    script = """[Console]::OutputEncoding=[Text.UTF8Encoding]::new()
+    Get-PhysicalDisk | ForEach-Object {
+      $s=$_.SerialNumber; $r=$_ | Get-StorageReliabilityCounter -ErrorAction SilentlyContinue
+      if ($null -ne $r.ReadBytesTotal -or $null -ne $r.WriteBytesTotal) {
+        [pscustomobject]@{serial=$s;read=$r.ReadBytesTotal;write=$r.WriteBytesTotal}
+      }
+    } | ConvertTo-Json -Compress"""
+    output = subprocess.check_output(['powershell.exe','-NoProfile','-NonInteractive','-Command',script],
+                                     timeout=20, creationflags=subprocess.CREATE_NO_WINDOW)
+    rows = json.loads(output.decode('utf-8-sig').strip() or '[]')
+    result = {}
+    for row in rows if isinstance(rows, list) else [rows]:
+        serial = str(row.get('serial') or '').strip()
+        result[serial] = AtaHealth(*(int(row[k]) if row.get(k) is not None else None for k in ('read','write')))
+    return result
+
+
 class WindowsDiskProvider(DiskProvider):
-    def __init__(self, api=None, inventory=None, clock=time.monotonic):
+    def __init__(self, api=None, inventory=None, clock=time.monotonic, is_admin=False):
         if api is None:
             api = c.WinDLL('kernel32', use_last_error=True)
             api.CreateFileW.argtypes = [w.LPCWSTR, DWORD, DWORD, c.c_void_p, DWORD, DWORD, w.HANDLE]
@@ -28,6 +122,9 @@ class WindowsDiskProvider(DiskProvider):
             api.DeviceIoControl.restype = w.BOOL
             api.CloseHandle.argtypes = [w.HANDLE]
             api.CloseHandle.restype = w.BOOL
+        self.is_admin = is_admin
+        self._ata_health = {}
+        self._reliability = {}
         self.api = api
         self._inventory = inventory or self.discover
         self._clock = clock
@@ -102,6 +199,31 @@ class WindowsDiskProvider(DiskProvider):
         self._discovery_errors = errors
         self.errors = list(errors)
 
+        if self.is_admin:
+            self.refresh_health_if_due()
+            self._ata_health.clear()
+            missing = []
+            for disk, _ in self._disks:
+                if disk.kind == 'NVMe' and isinstance(self.health.get(disk.serial), tuple):
+                    continue
+                page = ata_page(self.api, disk)
+                if page is None:
+                    missing.append(disk)
+                else:
+                    health = decode_ata_smart(page, disk.model, disk.kind)
+                    if health:
+                        self._ata_health[disk.serial] = health
+            if missing and self._epoch == 1:
+                try:
+                    self._reliability = reliability_totals()
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass
+            for disk in missing:
+                if disk.serial in self._reliability and disk.kind != 'HDD':
+                    self._ata_health[disk.serial] = self._reliability[disk.serial]
+            self.health = {key: value for key, value in self.health.items() if isinstance(value, tuple)}
+            self.health.update(self._ata_health)
+
     def sample(self):
         """Hot path: cached handles + one performance IOCTL per healthy disk."""
         self.errors = list(self._discovery_errors)
@@ -129,7 +251,7 @@ class WindowsDiskProvider(DiskProvider):
         if self._last_health is not None and now - self._last_health < 900:
             return
         self._last_health = now
-        self.health = {}
+        self.health = dict(self._ata_health)
         for disk, handle in self._disks:
             if disk.kind != 'NVMe' or handle in self._failed:
                 continue

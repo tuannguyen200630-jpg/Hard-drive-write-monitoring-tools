@@ -1,5 +1,6 @@
 import tkinter as tk
 import customtkinter as ctk
+from ..core.win32_disk import AtaHealth
 from ..core.monitor import format_bytes
 from .dashboard import format_duration
 from .themes import Colors
@@ -101,7 +102,19 @@ class DriveCard(ctk.CTkFrame):
         days, hours = divmod(int(row.total[2]) // 3600, 24)
         def pair(values):
             return f'Đọc: {format_bytes(values[0])}  |  Ghi: {format_bytes(values[1])}'
-        smart = pair(health) if health else ('Chưa có dữ liệu' if self.is_admin else 'Cần quyền Admin')
+        if disk.kind.upper() == 'HDD':
+            details = []
+            if isinstance(health, AtaHealth):
+                if health.hours is not None:
+                    details.append(f'Bật {health.hours} giờ')
+                if health.temperature is not None:
+                    details.append(f'{health.temperature}°C')
+            smart = ' • '.join(details) + ' (HDD không đếm TB ghi)' if details else 'Không hỗ trợ (HDD)'
+        elif isinstance(health, AtaHealth):
+            read, write = (format_bytes(v) if v is not None else '—' for v in (health.read, health.write))
+            smart = f'Đọc: {read}  |  Ghi: {write}'
+        else:
+            smart = pair(health) if health else ('Chưa có dữ liệu' if self.is_admin else 'Cần quyền Admin')
         for widget, text in zip(self.lines, (
             f'Hôm nay ({format_duration(row.today[2], compact=True)}):  {pair(row.today)}',
             f'Tổng ({days} ngày • {hours}g):  {pair(row.total)}',

@@ -20,7 +20,11 @@ def main():
     from src.ui.app_window import App
     directory=Path(os.environ['LOCALAPPDATA'])/'PhysicalDiskMonitor'
     directory.mkdir(parents=True,exist_ok=True)
-    try: App(WindowsDiskProvider(),directory/'history.sqlite3').mainloop()
+    shell = ctypes.WinDLL('shell32', use_last_error=True)
+    shell.IsUserAnAdmin.argtypes = []
+    shell.IsUserAnAdmin.restype = wintypes.BOOL
+    is_admin = bool(shell.IsUserAnAdmin())
+    try: App(WindowsDiskProvider(), directory/'history.sqlite3', is_admin=is_admin).mainloop()
     finally: api.CloseHandle(handle)
 if __name__=='__main__':
     if not __package__: sys.path.insert(0,str(Path(__file__).resolve().parent.parent))

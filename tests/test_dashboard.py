@@ -23,6 +23,7 @@ def test_csv_all_days_disks_exact_bytes_and_escaped_serial(tmp_path):
     db.add('ổ,1', '2026-11-28', 2**64, 20)
     db.add('=formula', '2026-11-29', 30, 40)
     path = tmp_path / 'history.csv'
+    db.flush()
     assert export_history(db.connection, path) == 2
     with path.open(encoding='utf-8-sig', newline='') as stream:
         rows = list(csv.reader(stream))

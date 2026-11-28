@@ -12,7 +12,7 @@ class Tray:
         draw.line((20, 38, 36, 38), fill='#FB923C', width=4)
         self.icon = pystray.Icon('DiskMonitor', image, 'Physical Disk I/O Monitor', pystray.Menu(
             pystray.MenuItem('Mở dashboard', lambda: events.put(('show', None)), default=True),
-            pystray.MenuItem('Thoát', lambda: events.put(('exit', None)))))
+            pystray.MenuItem('Exit — Thoát hẳn', lambda: events.put(('exit', None)))))
 
     def start(self):
         self.icon.run_detached()

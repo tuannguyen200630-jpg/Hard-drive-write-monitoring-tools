@@ -1,33 +1,30 @@
 """Dashboard. Tk stays on the main thread; hardware and SQLite on one worker."""
 import queue
-import threading
-import time
 from datetime import date
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
-from ..core.monitor import Monitor
-from ..storage.database import Database
-from .dashboard import SessionTotals, export_history
 from .drive_card import DriveCard, label
 from .tray_icon import Tray
+from .runtime import Runtime
+from . import startup
+from .windows_session import SessionHook
 
 
 class App(ctk.CTk):
-    def __init__(self, provider, path, is_admin=False):
+    def __init__(self, provider, path, is_admin=False, minimized=False):
         ctk.set_appearance_mode('dark')
         super().__init__()
+        self.withdraw()  # Prevent a visible startup flash, including --minimized.
         self.title('Physical Disk I/O Monitor')
         self.geometry('1060x720')
         self.minsize(1000, 560)
         self.configure(fg_color='#0F172A')
         self.is_admin = is_admin
         self.events = queue.Queue()
-        self.commands = queue.Queue()
-        self.stopping = threading.Event()
-        self.wake = threading.Event()
-        self.settings_lock = threading.Lock()
-        self.interval = 1.0
-        self.reset_generation = 0
+        self.runtime = Runtime(provider, path)
+        self.hidden = True
+        self.rendered_revision = -1
+        self.session_hook = None
         self.cards = {}
         self.closing = False
         self.tray = None
@@ -39,9 +36,10 @@ class App(ctk.CTk):
         left = ctk.CTkFrame(header, fg_color='transparent')
         left.grid(row=0, column=0, sticky='w')
         label(left, 'Physical Disk I/O Monitor', size=24, bold=True).pack(anchor='w')
-        label(left, 'Admin • SMART chưa khả dụng' if is_admin else 'Chế độ User thường',
+        self.permission_badge = label(left, 'Admin • SMART chưa khả dụng' if is_admin else 'Chế độ User thường',
               size=11, color='#4ADE80' if is_admin else '#FBBF24',
-              fg_color='#14352B' if is_admin else '#42341B', corner_radius=6).pack(anchor='w', pady=(6, 0), ipadx=7)
+              fg_color='#14352B' if is_admin else '#42341B', corner_radius=6)
+        self.permission_badge.pack(anchor='w', pady=(6, 0), ipadx=7)
         controls = ctk.CTkFrame(header, fg_color='transparent')
         controls.grid(row=0, column=1, sticky='e', padx=(12, 0))
         label(controls, 'Chu kỳ cập nhật', size=11, color='#94A3B8').grid(row=0, column=0, sticky='w', pady=(0, 4))
@@ -51,6 +49,14 @@ class App(ctk.CTk):
         self.reset_button = self.button(controls, 'Reset phiên', self.reset_session, 1)
         self.export_button = self.button(controls, 'Xuất CSV', self.choose_export, 2)
         self.hide_button = self.button(controls, 'Thu xuống Tray', self.hide_to_tray, 3, width=115)
+        self.refresh_button = self.button(controls, 'Làm mới', self.refresh_disks, 4, width=75)
+        self.autostart = ctk.CTkSwitch(header, text='Khởi động cùng Windows', command=self.toggle_startup)
+        self.autostart.grid(row=1, column=0, sticky='w', pady=(14, 0))
+        try:
+            if startup.enabled():
+                self.autostart.select()
+        except OSError as exc:
+            self.after(0, lambda error=str(exc): messagebox.showerror('Khởi động cùng Windows', error, parent=self))
         self.panel = ctk.CTkScrollableFrame(self, fg_color='transparent')
         self.panel.grid(row=1, column=0, sticky='nsew', padx=16)
         for col in (0, 1):
@@ -62,7 +68,7 @@ class App(ctk.CTk):
         footer.grid_columnconfigure(0, weight=1)
         self.status = label(footer, 'Đang khởi động…', size=11, color='#94A3B8', wraplength=850)
         self.status.grid(row=0, column=0, sticky='w')
-        ctk.CTkButton(footer, text='Thoát', width=65, fg_color='#334155', command=self.quit_app).grid(row=0, column=1, sticky='e')
+        ctk.CTkButton(footer, text='Thoát hẳn', width=85, fg_color='#334155', command=self.quit_app).grid(row=0, column=1, sticky='e')
         label(footer, 'I/O lớp thiết bị • Đơn vị thập phân • Thanh tải tham chiếu 1 GB/s, không phải % công suất ổ', size=10, color='#64748B').grid(row=1, column=0, sticky='w', pady=(5, 0))
         try:
             self.tray = Tray(self.events)
@@ -74,8 +80,14 @@ class App(ctk.CTk):
             self.hide_button.configure(state='disabled')
             self.status.configure(text=f'Không thể khởi động tray: {exc}')
         self.protocol('WM_DELETE_WINDOW', self.hide_to_tray)
-        self.worker = threading.Thread(target=self.collect, args=(provider, path), daemon=True)
-        self.worker.start()
+        self.update_idletasks()
+        try:
+            self.session_hook = SessionHook(self, self.runtime.flush, self.runtime.request_stop)
+        except Exception as exc:
+            messagebox.showwarning('Lưu khi đăng xuất', f'Không cài được hook Windows: {exc}', parent=self)
+        self.runtime.start()
+        if not minimized or not self.tray:
+            self.show_window()
         self.after(100, self.drain)
 
     @staticmethod
@@ -86,17 +98,23 @@ class App(ctk.CTk):
         return button
 
     def change_interval(self, value):
-        with self.settings_lock:
-            self.interval = float(value[:-1])
-        self.wake.set()
+        self.runtime.set_interval(float(value[:-1]))
+
+    def toggle_startup(self):
+        desired = bool(self.autostart.get())
+        try:
+            startup.set_enabled(desired)
+        except OSError as exc:
+            self.autostart.deselect() if desired else self.autostart.select()
+            messagebox.showerror('Khởi động cùng Windows', str(exc), parent=self)
+
+    def refresh_disks(self):
+        self.refresh_button.configure(state='disabled')
+        self.runtime.command('refresh')
 
     def reset_session(self):
-        with self.settings_lock:
-            self.reset_generation += 1
-        for card in self.cards.values():
-            card.reset_session()
-        self.status.configure(text='Đã reset phiên; lịch sử SQLite được giữ nguyên.')
-        self.wake.set()
+        self.reset_button.configure(state='disabled')
+        self.runtime.command('reset')
 
     def choose_export(self):
         path = filedialog.asksaveasfilename(parent=self, title='Xuất toàn bộ lịch sử theo ngày',
@@ -104,98 +122,66 @@ class App(ctk.CTk):
                                           initialfile=f'disk-history-{date.today().isoformat()}.csv')
         if path:
             self.export_button.configure(state='disabled')
-            self.commands.put(('export', path))
-            self.wake.set()
+            self.runtime.command('export', path)
 
     def hide_to_tray(self):
         if self.tray:
+            self.hidden = True
             self.withdraw()
-        elif messagebox.askyesno('Tray không khả dụng', 'Thoát ứng dụng?', parent=self):
-            self.quit_app()
+        else:
+            messagebox.showwarning('Tray không khả dụng',
+                                   'Cửa sổ được giữ mở. Dùng Thoát hẳn để đóng ứng dụng.', parent=self)
 
-    def collect(self, provider, path):
-        db = None
-        initialized = False
-        try:
-            import pythoncom
-            pythoncom.CoInitialize()
-            initialized = True
-            db = Database(path)
-            monitor = Monitor()
-            session = SessionTotals()
-            generation = 0
-            while not self.stopping.is_set():
-                self.wake.clear()
-                started = time.monotonic()
-                try:
-                    readings = monitor.update(provider.sample(), time.monotonic())
-                    with self.settings_lock:
-                        requested = self.reset_generation
-                    reset = generation != requested
-                    if reset:
-                        session.reset()
-                        generation = requested
-                    cards = []
-                    day = date.today().isoformat()
-                    for reading in readings:
-                        disk = reading.sample.disk
-                        db.add(disk.serial, day, reading.read_delta, reading.write_delta)
-                        totals = (0, 0) if reset else session.add(reading)
-                        cards.append((reading, totals, db.total(disk.serial, day)))
-                    status = '\n'.join(provider.errors) or f'{len(cards)} ổ đang theo dõi • Cập nhật {time.strftime("%H:%M:%S")}'
-                    self.events.put(('data', (cards, status, generation)))
-                except Exception as exc:
-                    monitor.previous.clear()
-                    self.events.put(('error', str(exc)))
-                while not self.commands.empty():
-                    _, target = self.commands.get_nowait()
-                    try:
-                        count = export_history(db.connection, target)
-                        self.events.put(('exported', (target, count)))
-                    except Exception as exc:
-                        self.events.put(('export_error', str(exc)))
-                with self.settings_lock:
-                    interval = self.interval
-                self.wake.wait(max(0.05, interval - (time.monotonic() - started)))
-        except Exception as exc:
-            self.events.put(('fatal', str(exc)))
-        finally:
-            if db:
-                db.close()
-            if initialized:
-                pythoncom.CoUninitialize()
+    def show_window(self):
+        self.hidden = False
+        self.deiconify()
+        self.lift()
+        self.render_latest(force=True)
+
+    def render_latest(self, force=False):
+        if self.hidden:
+            return
+        revision, (rows, status, health) = self.runtime.latest()
+        if force or revision != self.rendered_revision:
+            self.render(rows, status, health)
+            self.rendered_revision = revision
 
     def drain(self):
         if self.closing:
             return
         while not self.events.empty():
-            kind, data = self.events.get_nowait()
+            kind, _ = self.events.get_nowait()
             if kind == 'show':
-                self.deiconify()
-                self.lift()
+                self.show_window()
             elif kind == 'exit':
                 self.quit_app()
-                return
-            elif kind in ('error', 'fatal'):
-                self.render([], f'Lỗi: {data}')
-                if kind == 'fatal':
-                    self.export_button.configure(state='disabled')
-                    self.reset_button.configure(state='disabled')
-                    self.period.configure(state='disabled')
-            elif kind == 'data':
-                cards, status, generation = data
-                if generation == self.reset_generation:
-                    self.render(cards, status)
-            elif kind in ('exported', 'export_error'):
-                self.export_button.configure(state='normal')
-                if kind == 'exported':
+                if self.closing:
+                    return
+        # Hidden mode performs no widget updates/dialogs, and keeps only one
+        # current RAM snapshot. There is no per-sample GUI event backlog.
+        if not self.hidden:
+            while not self.runtime.events.empty():
+                kind, data = self.runtime.events.get_nowait()
+                if kind == 'done':
+                    button = {'reset': self.reset_button, 'export': self.export_button,
+                              'refresh': self.refresh_button}[data]
+                    button.configure(state='normal')
+                elif kind == 'exported':
                     target, count = data
                     messagebox.showinfo('Xuất CSV', f'Đã xuất {count} dòng lịch sử.\n{target}', parent=self)
-                else:
-                    messagebox.showerror('Không thể xuất CSV', data, parent=self)
-        self.after(100, self.drain)
+                elif kind == 'command_error':
+                    name, error = data
+                    {'reset': self.reset_button, 'export': self.export_button,
+                     'refresh': self.refresh_button}[name].configure(state='normal')
+                    messagebox.showerror('Không hoàn tất thao tác', error, parent=self)
+                elif kind == 'fatal':
+                    messagebox.showerror('Lỗi chạy ngầm', data, parent=self)
+            self.render_latest()
+        self.after(250 if self.hidden else 100, self.drain)
 
-    def render(self, rows, status):
+    def render(self, rows, status, health):
+        self.permission_badge.configure(text=('Admin • SMART sẵn sàng' if health else 'Admin • SMART chưa khả dụng')
+                                        if self.is_admin else 'Chế độ User thường')
         self.status.configure(text=status)
         active = {r.sample.disk.serial for r, _, _ in rows}
         for serial in list(self.cards):
@@ -212,23 +198,37 @@ class App(ctk.CTk):
                 self.cards[serial] = DriveCard(self.panel, self.is_admin)
             card = self.cards[serial]
             card.grid(row=index // 2, column=index % 2, sticky='nsew', padx=8, pady=8)
-            card.update_values(reading, session, today)
+            card.update_values(reading, session, today, health.get(serial))
 
     def quit_app(self):
         if self.closing:
             return
+        try:
+            self.runtime.request_stop()
+        except Exception as exc:
+            self.show_window()
+            messagebox.showerror('Chưa lưu được dữ liệu',
+                                 f'{exc}\nDữ liệu còn trong RAM. Sửa lỗi rồi bấm Thoát hẳn để thử lưu lại.', parent=self)
+            return
         self.closing = True
-        self.stopping.set()
-        self.wake.set()
-        self.status.configure(text='Đang đóng an toàn…')
-        for widget in (self.period, self.reset_button, self.export_button, self.hide_button):
-            widget.configure(state='disabled')
+        if not self.hidden:
+            self.status.configure(text='Đang đóng an toàn…')
         self.after(100, self.finish)
 
     def finish(self):
-        if self.worker.is_alive():
+        if self.runtime.worker.is_alive():
             self.after(100, self.finish)
-        else:
-            if self.tray:
-                self.tray.stop()
-            self.destroy()
+            return
+        try:
+            self.runtime.close()
+        except Exception as exc:
+            self.closing = False
+            self.show_window()
+            messagebox.showerror('Chưa lưu được dữ liệu', str(exc), parent=self)
+            self.after(100, self.drain)
+            return
+        if self.session_hook:
+            self.session_hook.close()
+        if self.tray:
+            self.tray.stop()
+        self.destroy()

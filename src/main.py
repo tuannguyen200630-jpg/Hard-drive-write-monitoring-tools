@@ -1,8 +1,12 @@
+import argparse
 import sys
 import os
 from pathlib import Path
 
 def main():
+    parser = argparse.ArgumentParser(description='Physical Disk I/O Monitor')
+    parser.add_argument('--minimized', action='store_true', help='Start hidden in the system tray')
+    args = parser.parse_args()
     if sys.platform != 'win32': raise SystemExit('Windows 10/11 64-bit required; Linux supports tests only.')
     import ctypes
     from ctypes import wintypes
@@ -24,7 +28,7 @@ def main():
     shell.IsUserAnAdmin.argtypes = []
     shell.IsUserAnAdmin.restype = wintypes.BOOL
     is_admin = bool(shell.IsUserAnAdmin())
-    try: App(WindowsDiskProvider(), directory/'history.sqlite3', is_admin=is_admin).mainloop()
+    try: App(WindowsDiskProvider(), directory/'history.sqlite3', is_admin=is_admin, minimized=args.minimized).mainloop()
     finally: api.CloseHandle(handle)
 if __name__=='__main__':
     if not __package__: sys.path.insert(0,str(Path(__file__).resolve().parent.parent))

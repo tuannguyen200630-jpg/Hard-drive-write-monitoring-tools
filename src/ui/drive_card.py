@@ -68,8 +68,9 @@ class DriveCard(ctk.CTkFrame):
             value.pack(anchor='w', pady=(0, 6))
             self.today.append(value)
         label(history, 'Trọn đời (SMART):', size=11, color=MUTED).pack(anchor='w', pady=(5, 0))
-        label(history, 'Chưa có dữ liệu SMART' if is_admin else 'Cần quyền Admin',
-              size=11, color=MUTED, wraplength=125).pack(anchor='w')
+        self.smart_fallback = 'Chưa có dữ liệu SMART' if is_admin else 'Cần quyền Admin'
+        self.smart = label(history, self.smart_fallback, size=11, color=MUTED, wraplength=125)
+        self.smart.pack(anchor='w')
         self.bind('<Configure>', self.resize_text)
 
     def resize_text(self, event):
@@ -77,7 +78,8 @@ class DriveCard(ctk.CTkFrame):
         self.model.configure(wraplength=width)
         self.identity.configure(wraplength=width)
 
-    def update_values(self, reading, session, today):
+    def update_values(self, reading, session, today, health=None):
+        self.smart.configure(text=(f'Đọc: {format_bytes(health[0])}\nGhi: {format_bytes(health[1])}' if health is not None else self.smart_fallback))
         disk = reading.sample.disk
         self.model.configure(text=disk.model)
         self.identity.configure(text=f'PhysicalDrive{disk.index} • SN: {disk.serial}')

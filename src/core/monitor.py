@@ -1,3 +1,4 @@
+"""Pure RAM delta arithmetic. No discovery, OS calls, logging, or persistence."""
 from dataclasses import dataclass
 from .interfaces import Sample
 

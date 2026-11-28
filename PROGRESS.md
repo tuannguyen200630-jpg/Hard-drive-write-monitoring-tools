@@ -67,3 +67,10 @@ Mốc này thay thế cơ chế flush mỗi 5 phút ở phiên bản trước.
 - [ ] Cần kiểm tra trực tiếp Windows 10/11: Sleep/Hibernate thật, shutdown/logoff, hiển thị bảng/card, Explorer và đo I/O bằng Process Monitor. Linux tests dùng mock Win32, không xác nhận OS thực sự ghi vật lý 0 byte.
 - Giới hạn cập nhật: khi mất điện/kill có thể mất toàn bộ dữ liệu từ lần lưu theo sự kiện gần nhất, không còn giới hạn 5 phút. MEMORY journal vẫn có rủi ro crash giữa commit; OS paging, filesystem metadata và giải nén PyInstaller nằm ngoài cam kết không ghi SQLite của vòng đo.
 - Safe-Stop: không có retry lỗi lặp lại hoặc kiểm thử thất bại trong lượt này.
+
+## Bốn giao diện và dashboard gọn hơn
+
+- Bổ sung Hồng cam tối (mặc định), Xám hiện đại, Trắng tinh gọn và Xanh đêm. Menu đổi màu ngay trên dashboard và bảng lịch sử đang mở. Thao tác chọn giao diện lưu vào preferences.sqlite3 bên cạnh database lịch sử.
+- Header có hai hàng điều khiển căn phải. Mỗi thẻ có ba khung bo góc, tốc độ dùng Consolas, biểu đồ hai đường giữ 30 mẫu gần nhất và tỷ lệ đọc/ghi phiên. Khung tích lũy chiếm cả chiều rộng để mỗi kỳ nằm trên một dòng.
+- Lịch sử có năm cột và nền xen kẽ theo ngày. Đồng hồ phiên chung nằm trên Header.
+- 29 kiểm thử pytest đạt và compileall src thành công. Kiểm thử Tk trên Linux với cửa sổ 1920×1010, bốn ổ giả lập và bảng lịch sử đang mở đã kiểm tra cả bốn palette, hai đường biểu đồ, lựa chọn lưu trong SQLite, độ rộng các dòng và mép dưới của thẻ thứ tư. Kích thước thẻ đo được là 917×248 pixel. DPI và font Windows cần xác nhận trên máy thật.

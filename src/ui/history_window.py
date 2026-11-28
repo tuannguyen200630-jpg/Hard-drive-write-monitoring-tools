@@ -4,12 +4,14 @@ import customtkinter as ctk
 from ..core.monitor import format_bytes
 from .dashboard import format_duration
 from .drive_card import label
+from .themes import Colors, THEMES
 
 
 class HistoryWindow(ctk.CTkToplevel):
     def __init__(self, parent, database):
         super().__init__(parent)
         self.database = database
+        self.colors = Colors()
         self.title('Lịch sử theo ngày — Physical Disk I/O Monitor')
         self.geometry('1040x520')
         self.minsize(750, 350)
@@ -19,38 +21,58 @@ class HistoryWindow(ctk.CTkToplevel):
         top = ctk.CTkFrame(self, fg_color='transparent')
         top.grid(row=0, column=0, sticky='ew', padx=16, pady=12)
         top.grid_columnconfigure(0, weight=1)
-        label(top, 'Lịch sử ngày • Bao gồm dữ liệu đang giữ trong RAM', size=16, bold=True).grid(row=0, column=0, sticky='w')
-        ctk.CTkButton(top, text='Cập nhật bảng', width=120, command=self.refresh).grid(row=0, column=1)
+        self.colors.bind(label(top, 'Lịch sử ngày • Bao gồm dữ liệu đang giữ trong RAM', size=16, bold=True), text_color="text").grid(row=0, column=0, sticky='w')
+        self.colors.bind(ctk.CTkButton(top, text='Cập nhật bảng', width=120, command=self.refresh), fg_color="sub", hover_color="border", text_color="text").grid(row=0, column=1)
         frame = ctk.CTkFrame(self, fg_color='#1E293B')
         frame.grid(row=1, column=0, sticky='nsew', padx=16)
         frame.grid_columnconfigure(0, weight=1)
         frame.grid_rowconfigure(0, weight=1)
-        style = ttk.Style(self)
-        style.configure('History.Treeview', background='#1E293B', fieldbackground='#1E293B',
-                        foreground='#F8FAFC', rowheight=30, font=('Segoe UI', 11))
-        style.configure('History.Treeview.Heading', font=('Segoe UI', 11, 'bold'))
-        style.map('History.Treeview', background=[('selected', '#1D4ED8')], foreground=[('selected', 'white')])
-        columns = ('day', 'time', 'model', 'serial', 'read', 'write')
+        self.colors.bind(frame, fg_color='card')
+        self.style = ttk.Style(self)
+        self.style.theme_use('clam')
+        columns = ('day', 'time', 'model', 'read', 'write')
         self.table = ttk.Treeview(frame, columns=columns, show='headings', style='History.Treeview')
-        for name, title, width in zip(columns, ('Ngày', 'Thời gian đo', 'Tên ổ cứng', 'Serial', 'Tổng Đọc', 'Tổng Ghi'),
-                                       (100, 145, 260, 180, 125, 125)):
+        for name, title, width in zip(columns, ('Ngày', 'Thời gian đo', 'Tên ổ cứng', 'Đọc', 'Ghi'),
+                                       (100, 145, 320, 125, 125)):
             self.table.heading(name, text=title, anchor='w')
             self.table.column(name, width=width, minwidth=80, anchor='w')
         self.table.grid(row=0, column=0, sticky='nsew')
-        vertical = ttk.Scrollbar(frame, orient='vertical', command=self.table.yview)
+        vertical = ttk.Scrollbar(frame, orient='vertical', style='History.Vertical.TScrollbar', command=self.table.yview)
         vertical.grid(row=0, column=1, sticky='ns')
-        horizontal = ttk.Scrollbar(frame, orient='horizontal', command=self.table.xview)
+        horizontal = ttk.Scrollbar(frame, orient='horizontal', style='History.Horizontal.TScrollbar', command=self.table.xview)
         horizontal.grid(row=1, column=0, sticky='ew')
         self.table.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
         self.note = label(self, '', size=11, color='#94A3B8', wraplength=950)
         self.note.grid(row=2, column=0, sticky='w', padx=16, pady=12)
+        self.colors.bind(self.note, text_color='muted')
+        self.apply_theme(THEMES[parent.theme_name])
         self.refresh()
         self.after(100, self.lift)
+
+    def apply_theme(self, p):
+        self.configure(fg_color=p.bg)
+        self.colors.apply(p)
+        self.style.configure('History.Treeview', background=p.card, fieldbackground=p.card,
+                             foreground=p.text, bordercolor=p.border, rowheight=30)
+        self.style.map('History.Treeview', background=[('selected', p.border)], foreground=[('selected', p.text)])
+        self.style.configure('History.Treeview.Heading', background=p.sub, foreground=p.text,
+                             font=('Segoe UI', 11, 'bold'))
+        self.style.map('History.Treeview.Heading', background=[('active', p.border)])
+        for direction in ('Vertical', 'Horizontal'):
+            self.style.configure(f'History.{direction}.TScrollbar', background=p.border,
+                                 troughcolor=p.bg, arrowcolor=p.text, bordercolor=p.bg)
+        self.table.tag_configure('alternate', background=p.sub)
 
     def refresh(self):
         rows = self.database.history()
         self.table.delete(*self.table.get_children())
+        previous_day = None
+        alternate = False
         for row in reversed(rows):
+            if row["day"] != previous_day:
+                previous_day = row["day"]
+                alternate = not alternate
             self.table.insert('', 'end', values=(row['day'], format_duration(row['tracked_seconds']),
-                                                row['model'], row['serial'], format_bytes(row['read']), format_bytes(row['write'])))
+                                                row['model'], format_bytes(row['read']), format_bytes(row['write'])),
+                              tags=('alternate',) if alternate else ())
         self.note.configure(text=f'{len(rows)} bản ghi • Xem lịch sử không lưu xuống đĩa. Dữ liệu cũ chưa có thời gian đo được giữ là 0, không suy đoán.')

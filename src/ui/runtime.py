@@ -1,4 +1,5 @@
 """Background controller without Tk: bounded snapshots, RAM sampling, explicit flushes."""
+from collections import deque
 import atexit
 import queue
 import threading
@@ -28,6 +29,7 @@ class Runtime:
         self.revision = 0
         self.monitor = Monitor()
         self.session = SessionTotals()
+        self.waves = {}
         self.storage_error = None
         self.discovery_error = None
         self.worker = threading.Thread(target=self.run, daemon=True, name='disk-sampler')
@@ -132,6 +134,8 @@ class Runtime:
             rows = []
             day = wall.date().isoformat()
             self.session.elapsed += max((r.tracked_seconds for r in readings), default=0)
+            active = {r.sample.disk.serial for r in readings}
+            self.waves = {s: points for s, points in self.waves.items() if s in active}
             for reading in readings:
                 disk = reading.sample.disk
                 # Bytes remain assigned to the sample's ending day; time is split
@@ -139,9 +143,11 @@ class Runtime:
                 self.db.add(disk.serial, day, reading.read_delta, reading.write_delta, model=disk.model)
                 for measured_day, seconds in tracked_days(wall, reading.tracked_seconds):
                     self.db.add(disk.serial, measured_day, 0, 0, seconds, disk.model)
+                points = self.waves.setdefault(disk.serial, deque(maxlen=30))
+                points.append((reading.read_speed, reading.write_speed))
                 totals = self.session.add(reading)
                 rows.append(DashboardRow(reading, totals, self.session.seconds[disk.serial],
-                                         self.db.stats(disk.serial, day), self.db.stats(disk.serial)))
+                                         self.db.stats(disk.serial, day), self.db.stats(disk.serial), tuple(points)))
             status = '\n'.join(self.provider.errors) or f'{len(rows)} ổ đang theo dõi • {wall:%H:%M:%S}'
             status += ' • Chế độ RAM-Only • Chỉ lưu khi Ngủ / Tắt máy'
             if self.discovery_error:

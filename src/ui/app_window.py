@@ -1,5 +1,7 @@
 """Dashboard. Tk stays on the main thread; hardware and SQLite on one worker."""
 import queue
+import sqlite3
+from .themes import Colors, THEMES, DEFAULT, load_theme, save_theme
 from datetime import date
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
@@ -22,9 +24,15 @@ class App(ctk.CTk):
         self.geometry('1060x720')
         self.minsize(1000, 560)
         self.configure(fg_color='#0F172A')
+        self.colors = Colors()
         self.is_admin = is_admin
         self.events = queue.Queue()
         self.runtime = Runtime(provider, path)
+        self.preferences = self.runtime.db.path.with_name('preferences.sqlite3')
+        try:
+            self.theme_name = load_theme(self.preferences)
+        except sqlite3.Error:
+            self.theme_name = DEFAULT
         self.hidden = True
         self.rendered_revision = -1
         self.session_hook = None
@@ -35,11 +43,11 @@ class App(ctk.CTk):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
         header = ctk.CTkFrame(self, fg_color='transparent')
-        header.grid(row=0, column=0, sticky='ew', padx=24, pady=20)
+        header.grid(row=0, column=0, sticky='ew', padx=24, pady=10)
         header.grid_columnconfigure(0, weight=1)
         left = ctk.CTkFrame(header, fg_color='transparent')
         left.grid(row=0, column=0, sticky='w')
-        label(left, 'Physical Disk I/O Monitor', size=24, bold=True).pack(anchor='w')
+        self.colors.bind(label(left, 'Physical Disk I/O Monitor', size=24, bold=True), text_color='text').pack(anchor='w')
         self.permission_badge = label(left, 'Admin • SMART chưa khả dụng' if is_admin else 'Chế độ User thường',
               size=11, color='#4ADE80' if is_admin else '#FBBF24',
               fg_color='#14352B' if is_admin else '#42341B', corner_radius=6)
@@ -48,20 +56,22 @@ class App(ctk.CTk):
         self.session_clock.pack(anchor='w', pady=(6, 0))
         controls = ctk.CTkFrame(header, fg_color='transparent')
         controls.grid(row=0, column=1, sticky='e', padx=(12, 0))
-        label(controls, 'Chu kỳ cập nhật', size=11, color='#94A3B8').grid(row=0, column=0, sticky='w', pady=(0, 4))
-        self.period = ctk.CTkOptionMenu(controls, values=['0.5s', '1.0s', '2.0s'], width=85, command=self.change_interval)
+        self.colors.bind(label(controls, 'Giao diện:', size=12), text_color='muted').grid(row=1, column=0, padx=4)
+        self.theme_menu = self.menu(controls, list(THEMES), self.change_theme, 132, 1)
+        self.theme_menu.set(self.theme_name)
+        self.colors.bind(label(controls, 'Chu kỳ:', size=12), text_color='muted').grid(row=1, column=2, padx=4)
+        self.period = self.menu(controls, ['0.5s', '1.0s', '2.0s'], self.change_interval, 75, 3)
         self.period.set('1.0s')
-        self.period.grid(row=1, column=0, padx=(0, 6))
-        self.reset_button = self.button(controls, 'Reset phiên', self.reset_session, 1)
-        self.export_button = self.button(controls, 'Xuất CSV', self.choose_export, 2)
-        self.hide_button = self.button(controls, 'Thu xuống Tray', self.hide_to_tray, 3, width=115)
         self.refresh_button = self.button(controls, 'Làm mới', self.refresh_disks, 4, width=75)
+        self.hide_button = self.button(controls, 'Thu xuống Tray', self.hide_to_tray, 5, width=108)
         self.autostart = ctk.CTkSwitch(header, text='Khởi động cùng Windows', command=self.toggle_startup)
         self.autostart.grid(row=1, column=0, sticky='w', pady=(14, 0))
         history_controls = ctk.CTkFrame(header, fg_color='transparent')
         history_controls.grid(row=1, column=1, sticky='e', pady=(14, 0))
         self.button(history_controls, 'Lịch sử ngày', self.open_history, 0, width=110)
         self.button(history_controls, 'Mở thư mục dữ liệu', self.open_data_folder, 1, width=155)
+        self.reset_button = self.button(history_controls, 'Reset phiên', self.reset_session, 2)
+        self.export_button = self.button(history_controls, 'Xuất CSV', self.choose_export, 3)
         try:
             if startup.enabled():
                 self.autostart.select()
@@ -78,8 +88,16 @@ class App(ctk.CTk):
         footer.grid_columnconfigure(0, weight=1)
         self.status = label(footer, 'Đang khởi động…', size=11, color='#94A3B8', wraplength=850)
         self.status.grid(row=0, column=0, sticky='w')
-        ctk.CTkButton(footer, text='Thoát hẳn', width=85, fg_color='#334155', command=self.quit_app).grid(row=0, column=1, sticky='e')
-        label(footer, 'I/O lớp thiết bị • Đơn vị thập phân • Thanh tải tham chiếu 1 GB/s, không phải % công suất ổ', size=10, color='#64748B').grid(row=1, column=0, sticky='w', pady=(5, 0))
+        self.colors.bind(ctk.CTkButton(footer, text='Thoát hẳn', width=85, command=self.quit_app), fg_color='sub', hover_color='border', text_color='text').grid(row=0, column=1, sticky='e')
+        self.colors.bind(label(footer, 'I/O lớp thiết bị • Đơn vị thập phân • Thanh tải tham chiếu 1 GB/s, không phải % công suất ổ', size=10), text_color='muted').grid(row=1, column=0, sticky='w', pady=(5, 0))
+        for widget in (self.status, self.empty, self.session_clock):
+            self.colors.bind(widget, text_color='muted')
+        self.colors.bind(self.permission_badge, fg_color='sub', text_color='text')
+        self.colors.bind(self.autostart, text_color='text', fg_color='border', progress_color='read',
+                         button_color='muted', button_hover_color='text')
+        self.colors.bind(self.panel, fg_color='bg', scrollbar_button_color='border',
+                         scrollbar_button_hover_color='muted')
+        self.apply_theme()
         try:
             self.tray = Tray(self.events)
             self.tray.start()
@@ -101,10 +119,40 @@ class App(ctk.CTk):
             self.show_window()
         self.after(100, self.drain)
 
-    @staticmethod
-    def button(parent, text, command, column, width=95):
+    def apply_theme(self):
+        palette = THEMES[self.theme_name]
+        ctk.set_appearance_mode('light' if self.theme_name == 'Trắng tinh gọn' else 'dark')
+        self.configure(fg_color=palette.bg)
+        self.colors.apply(palette)
+        for card in self.cards.values():
+            card.apply_theme(palette)
+        if self.history_window and self.history_window.winfo_exists():
+            self.history_window.apply_theme(palette)
+
+    def change_theme(self, name):
+        if name == self.theme_name:
+            return
+        try:
+            save_theme(self.preferences, name)
+        except (sqlite3.Error, OSError) as exc:
+            self.theme_menu.set(self.theme_name)
+            messagebox.showerror('Không lưu được giao diện', str(exc), parent=self)
+            return
+        self.theme_name = name
+        self.apply_theme()
+
+    def menu(self, parent, choices, callback, width, column):
+        menu = ctk.CTkOptionMenu(parent, values=choices, command=callback, height=28, width=width)
+        self.colors.bind(menu, fg_color='sub', button_color='border', button_hover_color='sub',
+                         text_color='text', dropdown_fg_color='card', dropdown_text_color='text',
+                         dropdown_hover_color='border')
+        menu.grid(row=1, column=column, padx=3)
+        return menu
+
+    def button(self, parent, text, command, column, width=95):
         button = ctk.CTkButton(parent, text=text, command=command, width=width,
                               fg_color='#334155', hover_color='#475569', corner_radius=8)
+        self.colors.bind(button, fg_color='sub', hover_color='border', text_color='text')
         button.grid(row=1, column=column, padx=3)
         return button
 
@@ -223,7 +271,7 @@ class App(ctk.CTk):
         for index, row in enumerate(sorted(rows, key=lambda x: x.reading.sample.disk.index)):
             serial = row.reading.sample.disk.serial
             if serial not in self.cards:
-                self.cards[serial] = DriveCard(self.panel, self.is_admin)
+                self.cards[serial] = DriveCard(self.panel, self.is_admin, THEMES[self.theme_name])
             card = self.cards[serial]
             card.grid(row=index // 2, column=index % 2, sticky='nsew', padx=8, pady=8)
             card.update_values(row, health.get(serial))

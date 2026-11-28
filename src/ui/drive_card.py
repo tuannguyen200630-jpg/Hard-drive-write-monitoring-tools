@@ -1,112 +1,110 @@
-"""Persistent widgets: refresh values without rebuilding the card each tick."""
+import tkinter as tk
 import customtkinter as ctk
 from ..core.monitor import format_bytes
-from .dashboard import format_duration, format_total_duration
-
-BG = '#1E293B'
-BORDER = '#334155'
-MUTED = '#94A3B8'
-CYAN = '#38BDF8'
-ORANGE = '#FB923C'
+from .dashboard import format_duration
+from .themes import Colors
 
 
 def label(parent, text='', size=12, color='#F8FAFC', bold=False, **kwargs):
-    return ctk.CTkLabel(parent, text=text, anchor='w', justify='left',
-                        text_color=color, font=('Segoe UI', size, 'bold' if bold else 'normal'),
-                        **kwargs)
+    return ctk.CTkLabel(parent, text=text, anchor='w', justify='left', height=18,
+                        text_color=color, font=('Segoe UI', size, 'bold' if bold else 'normal'), **kwargs)
 
 
 class DriveCard(ctk.CTkFrame):
-    def __init__(self, parent, is_admin):
-        super().__init__(parent, fg_color=BG, border_color=BORDER,
-                         border_width=1, corner_radius=12)
-        self.grid_columnconfigure(0, weight=1)
-        header = ctk.CTkFrame(self, fg_color='transparent')
-        header.grid(row=0, column=0, sticky='ew', padx=16, pady=(16, 12))
-        header.grid_columnconfigure(0, weight=1)
-        self.model = label(header, size=15, bold=True, wraplength=260)
+    def __init__(self, parent, is_admin, palette):
+        super().__init__(parent, corner_radius=12, border_width=1)
+        self.colors = Colors()
+        self.colors.bind(self, fg_color='card', border_color='border')
+        self.is_admin = is_admin
+        self.points = ()
+        self.grid_columnconfigure((0, 1), weight=1, uniform='metric')
+        head = ctk.CTkFrame(self, fg_color='transparent')
+        head.grid(row=0, column=0, columnspan=2, sticky='ew', padx=12, pady=(10, 6))
+        head.grid_columnconfigure(0, weight=1)
+        self.model = self.caption(head, '', 'text', 15, True)
         self.model.grid(row=0, column=0, sticky='w')
-        self.identity = label(header, size=11, color=MUTED, wraplength=260)
+        self.identity = self.caption(head, '', 'muted', 11)
         self.identity.grid(row=1, column=0, sticky='w')
-        badges = ctk.CTkFrame(header, fg_color='transparent')
-        badges.grid(row=0, column=1, rowspan=2, sticky='ne', padx=(8, 0))
-        self.volumes = label(badges, size=11, color='#93C5FD', fg_color='#1E3A5F', corner_radius=6, wraplength=100)
-        self.volumes.pack(anchor='w', fill='x', pady=(0, 5), ipadx=6)
-        self.kind = label(badges, size=11, color='#C4B5FD', fg_color='#312E59', corner_radius=6)
-        self.kind.pack(anchor='w', fill='x', ipadx=6)
-        body = ctk.CTkFrame(self, fg_color='transparent')
-        body.grid(row=1, column=0, sticky='nsew', padx=16, pady=(0, 16))
-        columns = []
-        for i in range(3):
-            body.grid_columnconfigure(i * 2, weight=1, uniform='metric')
-            col = ctk.CTkFrame(body, fg_color='transparent', width=130)
-            col.grid(row=0, column=i * 2, sticky='nsew')
-            columns.append(col)
-            if i < 2:
-                ctk.CTkFrame(body, width=1, fg_color=BORDER).grid(row=0, column=i*2+1, sticky='ns', padx=10)
-        live, session, history = columns
-        for col, title in zip(columns, ('TỐC ĐỘ TỨC THỜI', 'PHIÊN HIỆN TẠI', 'TÍCH LŨY')):
-            label(col, title, size=10, color=MUTED, bold=True).pack(anchor='w', pady=(0, 10))
-        self.speeds, self.bars, self.session, self.today = [], [], [], []
-        for name, color in (('ĐỌC', CYAN), ('GHI', ORANGE)):
-            label(live, name, size=10, color=MUTED).pack(anchor='w')
-            value = label(live, '0.00 B/s', size=17, color=color, bold=True)
-            value.pack(anchor='w')
-            bar = ctk.CTkProgressBar(live, height=4, width=110, progress_color=color, fg_color=BORDER)
-            bar.pack(fill='x', pady=(4, 12))
-            bar.set(0)
-            self.speeds.append(value)
+        self.badge = self.caption(head, '', 'read', 12, True)
+        self.badge.grid(row=0, column=1, sticky='e')
+        live = self.box(1, 0)
+        session = self.box(1, 1)
+        self.speeds, self.bars, self.amounts = [], [], []
+        self.caption(live, 'Tốc độ tức thời', 'muted', 11).pack(anchor='w')
+        self.caption(session, 'Phiên hiện tại', 'muted', 11).pack(anchor='w')
+        for title, role in [('Đọc', 'read'), ('Ghi', 'write')]:
+            speed = self.caption(live, '', role)
+            speed.configure(font=('Consolas', 16, 'bold'))
+            speed.pack(anchor='w')
+            bar = self.colors.bind(ctk.CTkProgressBar(live, height=3, width=90),
+                                   fg_color='border', progress_color=role)
+            bar.pack(fill='x', pady=(1, 3))
+            self.speeds.append(speed)
             self.bars.append(bar)
-        label(live, 'Thang: 1 GB/s', size=10, color=MUTED).pack(anchor='w')
-        self.session_time = label(session, 'Phiên hiện tại (00g 00p 00s)', size=11, color=MUTED, wraplength=130)
-        self.session_time.pack(anchor='w', pady=(0, 8))
-        for name in ('Đọc phiên:', 'Ghi phiên:'):
-            label(session, name, color=MUTED, size=11).pack(anchor='w')
-            value = label(session, '0.00 B', size=16, bold=True)
-            value.pack(anchor='w', pady=(0, 15))
-            self.session.append(value)
-        self.today_time = label(history, 'Hôm nay (đã đo 00g 00p):', size=11, color=MUTED, wraplength=130)
-        self.today_time.pack(anchor='w', pady=(0, 6))
-        for name in ('Đọc:', 'Ghi:'):
-            label(history, name, size=11, color=MUTED).pack(anchor='w')
-            value = label(history, '0.00 B', size=13, bold=True)
-            value.pack(anchor='w', pady=(0, 6))
-            self.today.append(value)
-        self.total_time = label(history, 'Tổng cộng (0 ngày • 0 giờ):', size=11, color=MUTED, wraplength=130)
-        self.total_time.pack(anchor='w', pady=(8, 4))
-        self.total_values = label(history, 'Đọc: 0.00 B\nGhi: 0.00 B', size=12, bold=True, wraplength=130)
-        self.total_values.pack(anchor='w')
-        label(history, 'Trọn đời (SMART):', size=11, color=MUTED).pack(anchor='w', pady=(5, 0))
-        self.smart_fallback = 'Chưa có dữ liệu SMART' if is_admin else 'Cần quyền Admin'
-        self.smart = label(history, self.smart_fallback, size=11, color=MUTED, wraplength=125)
-        self.smart.pack(anchor='w')
-        self.bind('<Configure>', self.resize_text)
+            self.caption(session, title+' phiên', 'muted', 11).pack(anchor='w')
+            amount = self.caption(session, '', role, 16, True)
+            amount.pack(anchor='w')
+            self.amounts.append(amount)
+        self.wave = tk.Canvas(live, width=80, height=36, highlightthickness=0, bd=0)
+        self.wave.pack(fill='x')
+        self.wave.bind('<Configure>', lambda _: self.draw_wave())
+        summary = self.box(2, 0, 2)
+        self.lines = []
+        for i in range(3):
+            line = self.caption(summary, '', 'text', 12)
+            line.pack(anchor='w')
+            self.lines.append(line)
+        self.apply_theme(palette)
 
-    def resize_text(self, event):
-        width = max(140, event.width - 160)
-        self.model.configure(wraplength=width)
-        self.identity.configure(wraplength=width)
+    def caption(self, parent, text, role, size=12, bold=False):
+        return self.colors.bind(label(parent, text, size=size, bold=bold), text_color=role)
+
+    def box(self, r, col, span=1):
+        frame = self.colors.bind(ctk.CTkFrame(self, corner_radius=8, border_width=1),
+                                 fg_color='sub', border_color='border')
+        frame.grid(row=r, column=col, columnspan=span, sticky='nsew',
+                   padx=(10 if col == 0 else 3, 10 if col or span == 2 else 3), pady=(0, 7))
+        content = ctk.CTkFrame(frame, fg_color='transparent')
+        content.pack(fill='both', expand=True, padx=9, pady=6)
+        return content
+
+    def apply_theme(self, palette):
+        self.palette = palette
+        self.colors.apply(palette)
+        self.wave.configure(bg=palette.sub)
+        self.draw_wave()
+
+    def draw_wave(self):
+        self.wave.delete('all')
+        if len(self.points) < 2:
+            return
+        width = max(2, self.wave.winfo_width()) - 2
+        peak = max(1, *(max(pair) for pair in self.points))
+        for channel, color in enumerate((self.palette.read, self.palette.write)):
+            coords = []
+            for i, pair in enumerate(self.points, 30-len(self.points)):
+                coords.extend((1 + i*width/29, 34 - 32*pair[channel]/peak))
+            self.wave.create_line(*coords, fill=color, width=1.5)
 
     def update_values(self, row, health=None):
-        reading, session, today = row.reading, row.session, row.today
-        self.session_time.configure(text=f'Phiên hiện tại ({format_duration(row.session_seconds)})')
-        self.today_time.configure(text=f'Hôm nay (đã đo {format_duration(today[2], compact=True)}):')
-        self.total_time.configure(text=f'Tổng cộng ({format_total_duration(row.total[2])}):')
-        self.total_values.configure(text=f'Đọc: {format_bytes(row.total[0])}\nGhi: {format_bytes(row.total[1])}')
-        self.smart.configure(text=(f'Đọc: {format_bytes(health[0])}\nGhi: {format_bytes(health[1])}' if health is not None else self.smart_fallback))
-        disk = reading.sample.disk
+        disk = row.reading.sample.disk
         self.model.configure(text=disk.model)
         self.identity.configure(text=f'PhysicalDrive{disk.index} • SN: {disk.serial}')
-        self.volumes.configure(text=disk.volumes.replace(':', ':\\') or 'Không có ký tự ổ')
-        self.kind.configure(text=disk.kind)
-        for i, speed in enumerate((reading.read_speed, reading.write_speed)):
-            self.speeds[i].configure(text=f'{format_bytes(speed)}/s')
-            load = min(1, max(0, speed / 1_000_000_000))
-            self.bars[i].set(load)
-            self.bars[i].configure(progress_color=('#0EA5E9' if i == 0 else '#F97316') if load > .7 else (CYAN if i == 0 else ORANGE))
-            self.session[i].configure(text=format_bytes(session[i]))
-            self.today[i].configure(text=format_bytes(today[i]))
-
-    def reset_session(self):
-        for value in self.session:
-            value.configure(text='0.00 B')
+        self.badge.configure(text=f'{disk.volumes}  ·  {disk.kind}')
+        for i, (title, speed) in enumerate(zip(('Đọc', 'Ghi'), (row.reading.read_speed, row.reading.write_speed))):
+            self.speeds[i].configure(text=f'{title}  {format_bytes(speed)}/s')
+            self.bars[i].set(min(1, speed / 1e9))
+            share = row.session[i] / (sum(row.session) or 1)
+            self.amounts[i].configure(text=f'{format_bytes(row.session[i])}  ·  {share:.0%}')
+        self.points = row.wave
+        self.draw_wave()
+        days, hours = divmod(int(row.total[2]) // 3600, 24)
+        def pair(values):
+            return f'Đọc: {format_bytes(values[0])}  |  Ghi: {format_bytes(values[1])}'
+        smart = pair(health) if health else ('Chưa có dữ liệu' if self.is_admin else 'Cần quyền Admin')
+        for widget, text in zip(self.lines, (
+            f'Hôm nay ({format_duration(row.today[2], compact=True)}):  {pair(row.today)}',
+            f'Tổng ({days} ngày • {hours}g):  {pair(row.total)}',
+            f'Trọn đời (SMART):  {smart}',
+        )):
+            widget.configure(text=text)

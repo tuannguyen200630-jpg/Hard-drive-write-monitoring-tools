@@ -34,6 +34,7 @@ class DashboardRow:
     session_seconds: float
     today: tuple  # read, write, tracked_seconds
     total: tuple
+    wave: tuple = ()
 
 
 class SessionTotals:

@@ -1,0 +1,7 @@
+customtkinter
+pystray
+Pillow
+pywin32
+wmi
+pytest
+pyinstaller

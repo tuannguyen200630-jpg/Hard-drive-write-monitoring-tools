@@ -1,6 +1,7 @@
 """Persistent widgets: refresh values without rebuilding the card each tick."""
 import customtkinter as ctk
 from ..core.monitor import format_bytes
+from .dashboard import format_duration, format_total_duration
 
 BG = '#1E293B'
 BORDER = '#334155'
@@ -57,16 +58,24 @@ class DriveCard(ctk.CTkFrame):
             self.speeds.append(value)
             self.bars.append(bar)
         label(live, 'Thang: 1 GB/s', size=10, color=MUTED).pack(anchor='w')
+        self.session_time = label(session, 'Phiên hiện tại (00g 00p 00s)', size=11, color=MUTED, wraplength=130)
+        self.session_time.pack(anchor='w', pady=(0, 8))
         for name in ('Đọc phiên:', 'Ghi phiên:'):
             label(session, name, color=MUTED, size=11).pack(anchor='w')
             value = label(session, '0.00 B', size=16, bold=True)
             value.pack(anchor='w', pady=(0, 15))
             self.session.append(value)
-        for name in ('Hôm nay (Đọc):', 'Hôm nay (Ghi):'):
+        self.today_time = label(history, 'Hôm nay (đã đo 00g 00p):', size=11, color=MUTED, wraplength=130)
+        self.today_time.pack(anchor='w', pady=(0, 6))
+        for name in ('Đọc:', 'Ghi:'):
             label(history, name, size=11, color=MUTED).pack(anchor='w')
             value = label(history, '0.00 B', size=13, bold=True)
             value.pack(anchor='w', pady=(0, 6))
             self.today.append(value)
+        self.total_time = label(history, 'Tổng cộng (0 ngày • 0 giờ):', size=11, color=MUTED, wraplength=130)
+        self.total_time.pack(anchor='w', pady=(8, 4))
+        self.total_values = label(history, 'Đọc: 0.00 B\nGhi: 0.00 B', size=12, bold=True, wraplength=130)
+        self.total_values.pack(anchor='w')
         label(history, 'Trọn đời (SMART):', size=11, color=MUTED).pack(anchor='w', pady=(5, 0))
         self.smart_fallback = 'Chưa có dữ liệu SMART' if is_admin else 'Cần quyền Admin'
         self.smart = label(history, self.smart_fallback, size=11, color=MUTED, wraplength=125)
@@ -78,7 +87,12 @@ class DriveCard(ctk.CTkFrame):
         self.model.configure(wraplength=width)
         self.identity.configure(wraplength=width)
 
-    def update_values(self, reading, session, today, health=None):
+    def update_values(self, row, health=None):
+        reading, session, today = row.reading, row.session, row.today
+        self.session_time.configure(text=f'Phiên hiện tại ({format_duration(row.session_seconds)})')
+        self.today_time.configure(text=f'Hôm nay (đã đo {format_duration(today[2], compact=True)}):')
+        self.total_time.configure(text=f'Tổng cộng ({format_total_duration(row.total[2])}):')
+        self.total_values.configure(text=f'Đọc: {format_bytes(row.total[0])}\nGhi: {format_bytes(row.total[1])}')
         self.smart.configure(text=(f'Đọc: {format_bytes(health[0])}\nGhi: {format_bytes(health[1])}' if health is not None else self.smart_fallback))
         disk = reading.sample.disk
         self.model.configure(text=disk.model)

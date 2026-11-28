@@ -13,7 +13,7 @@ def startup_command():
         args = [str(executable), '--minimized']
     else:
         pythonw = executable.with_name('pythonw.exe')
-        args = [str(pythonw if pythonw.exists() else executable),
+        args = [str(pythonw if pythonw.exists() else executable), '-B',
                 str(Path(__file__).resolve().parents[1] / 'main.py'), '--minimized']
     return subprocess.list2cmdline(args)
 

@@ -46,3 +46,24 @@
 - [ ] Kiểm chứng thực tế Windows 10/11: mức ghi Event Log trước/sau (ít nhất 10 phút), shutdown/logoff thật, tray/--minimized, autostart, driver NVMe/SATA và build exe. Linux tests dùng API giả có kiểm soát, chưa thay thế kiểm tra phần cứng thật.
 - Đánh đổi đã ghi README: mất điện/kill cưỡng bức có thể mất RAM chưa flush; MEMORY journal có nguy cơ hỏng DB khi crash giữa commit. Không cam kết vật lý 0 B/s hoặc vô hiệu hóa Windows Event Log.
 - Safe-Stop: không retry thao tác lỗi quá 3 lần; không có lỗi test hoặc vòng retry trong lượt này. Không còn bước triển khai bị chặn; phần đo lường Windows cần thực hiện trên máy thật.
+
+## RAM-Only, thời gian đo và lịch sử ngày — 2026-11-29
+
+Mốc này thay thế cơ chế flush mỗi 5 phút ở phiên bản trước.
+
+- [x] Xóa hoàn toàn timer/flush_if_due/FLUSH_SECONDS. Vòng đo chỉ cập nhật RAM; lỗi worker cũng không tự lưu ngoài các sự kiện cho phép.
+- [x] Không tạo database hoặc thư mục dữ liệu lúc startup. Database cũ đọc immutable/read-only rồi đóng kết nối; chỉ mở writable ở flush. Nếu có WAL/journal cần phục hồi, báo rõ thay vì tự recovery ghi khi khởi động.
+- [x] WM_POWERBROADCAST/PBT_APMSUSPEND lưu đồng bộ và ngừng lấy mẫu. Resume automatic/manual xóa baseline; generation token loại mẫu đang chạy dở qua sleep, không tính thời gian ngủ hoặc delta nhảy sau wake.
+- [x] Giữ flush theo shutdown/restart/logoff, atexit, Thoát hẳn, Reset phiên và Xuất CSV. Lỗi lưu giữ pending RAM và báo lỗi.
+- [x] Status: “Chế độ RAM-Only • Chỉ lưu khi Ngủ / Tắt máy”. README nêu đầy đủ các thao tác thủ công cũng lưu.
+- [x] Đồng hồ Header và từng thẻ cộng thời gian giữa các mẫu hợp lệ, gồm khoảng không phát sinh byte. Reset phiên đặt cả thời gian và byte về 0; không sửa lịch sử. Header không nhân thời gian theo số ổ.
+- [x] Thêm tracked_seconds và model theo ngày/serial; migrate schema cũ chỉ tại flush được phép. Giữ byte cũ; thời gian cũ không biết được giữ 0, không suy đoán. Thời gian cắt qua nửa đêm được chia theo ngày.
+- [x] Thẻ hiển thị Hôm nay (đã đo giờ/phút), Tổng cộng (ngày/giờ đo thực) và tổng byte từ lịch sử + RAM, tách khỏi số liệu SMART.
+- [x] Nút Lịch sử ngày mở bảng read-only RAM với ngày, thời gian đo, model, serial, đọc/ghi; CSV thêm TrackedSeconds và Model.
+- [x] Nút Mở thư mục dữ liệu chọn đúng history.sqlite3 trong Explorer; nếu chưa tạo file, mở thư mục cha và thông báo, không ép flush. Giữ đường dẫn cũ để bảo toàn lịch sử.
+- [x] Khởi chạy nguồn autostart thêm -B, main tắt ghi bytecode cho các import sau entry; README hướng dẫn python -B khi chạy module.
+- [x] 29 pytest passed: hơn 2 giờ mô phỏng không timer flush; không SQL/file creation trong vòng RAM; migrate trì hoãn và bảo toàn byte; sleep/resume và mẫu đang dở; chuyển ngày; header nhiều ổ; reset/export/exit/atexit; worker lỗi không flush; hook power/session; Explorer không tạo file.
+- [x] python -m compileall src, git diff --check đạt; requirements.txt giữ nguyên.
+- [ ] Cần kiểm tra trực tiếp Windows 10/11: Sleep/Hibernate thật, shutdown/logoff, hiển thị bảng/card, Explorer và đo I/O bằng Process Monitor. Linux tests dùng mock Win32, không xác nhận OS thực sự ghi vật lý 0 byte.
+- Giới hạn cập nhật: khi mất điện/kill có thể mất toàn bộ dữ liệu từ lần lưu theo sự kiện gần nhất, không còn giới hạn 5 phút. MEMORY journal vẫn có rủi ro crash giữa commit; OS paging, filesystem metadata và giải nén PyInstaller nằm ngoài cam kết không ghi SQLite của vòng đo.
+- Safe-Stop: không có retry lỗi lặp lại hoặc kiểm thử thất bại trong lượt này.

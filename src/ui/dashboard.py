@@ -1,32 +1,70 @@
 """Presentation state and CSV export, independent of Tk and hardware APIs."""
 import csv
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta
+from ..core.monitor import Reading
+
+
+def format_duration(seconds, compact=False):
+    seconds = max(0, int(seconds))
+    hours, rest = divmod(seconds, 3600)
+    minutes, seconds = divmod(rest, 60)
+    return f'{hours:02d}g {minutes:02d}p' if compact else f'{hours:02d}g {minutes:02d}p {seconds:02d}s'
+
+
+def format_total_duration(seconds):
+    days, remainder = divmod(max(0, int(seconds)), 86400)
+    return f'{days} ngày • {remainder // 3600} giờ'
+
+
+def tracked_days(end, seconds):
+    """Split observed time at local midnight; never invent time between samples."""
+    start = end - timedelta(seconds=seconds)
+    while start < end:
+        boundary = datetime.combine(start.date() + timedelta(days=1), time.min, tzinfo=start.tzinfo)
+        stop = min(end, boundary)
+        yield start.date().isoformat(), (stop - start).total_seconds()
+        start = stop
+
+
+@dataclass(frozen=True)
+class DashboardRow:
+    reading: Reading
+    session: tuple
+    session_seconds: float
+    today: tuple  # read, write, tracked_seconds
+    total: tuple
 
 
 class SessionTotals:
     def __init__(self):
         self.totals = {}
+        self.seconds = {}
+        self.elapsed = 0.0  # Union of valid sampled intervals, not sum across disks.
 
     def reset(self):
         self.totals.clear()
+        self.seconds.clear()
+        self.elapsed = 0.0
 
     def add(self, reading):
         serial = reading.sample.disk.serial
         read, write = self.totals.get(serial, (0, 0))
         self.totals[serial] = (read + reading.read_delta, write + reading.write_delta)
+        self.seconds[serial] = self.seconds.get(serial, 0) + reading.tracked_seconds
         return self.totals[serial]
 
 
-def export_history(connection, path):
-    # One SELECT supplies a consistent SQLite snapshot; bytes remain exact integers.
-    rows = connection.execute(
-        'SELECT serial,day,read,write FROM daily ORDER BY day,serial'
-    ).fetchall()
+def spreadsheet_text(value):
+    return "'" + value if value.lstrip().startswith(('=', '+', '-', '@')) else value
+
+
+def export_history(database, path):
+    rows = database.history()
     with open(path, 'w', encoding='utf-8-sig', newline='') as stream:
         writer = csv.writer(stream)
-        writer.writerow(('SerialNumber', 'Date', 'ReadBytes', 'WriteBytes'))
-        for serial, day, read, write in rows:
-            # Hardware-provided serials must not become spreadsheet formulas.
-            if serial.lstrip().startswith(('=', '+', '-', '@')):
-                serial = "'" + serial
-            writer.writerow((serial, day, int(read), int(write)))
+        writer.writerow(('SerialNumber', 'Date', 'ReadBytes', 'WriteBytes', 'TrackedSeconds', 'Model'))
+        for row in rows:
+            writer.writerow((spreadsheet_text(row['serial']), row['day'], row['read'], row['write'],
+                             row['tracked_seconds'], spreadsheet_text(row['model'])))
     return len(rows)

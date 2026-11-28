@@ -8,6 +8,9 @@ from .tray_icon import Tray
 from .runtime import Runtime
 from . import startup
 from .windows_session import SessionHook
+from .dashboard import format_duration
+from .history_window import HistoryWindow
+from .data_folder import open_data_location
 
 
 class App(ctk.CTk):
@@ -25,6 +28,7 @@ class App(ctk.CTk):
         self.hidden = True
         self.rendered_revision = -1
         self.session_hook = None
+        self.history_window = None
         self.cards = {}
         self.closing = False
         self.tray = None
@@ -40,6 +44,8 @@ class App(ctk.CTk):
               size=11, color='#4ADE80' if is_admin else '#FBBF24',
               fg_color='#14352B' if is_admin else '#42341B', corner_radius=6)
         self.permission_badge.pack(anchor='w', pady=(6, 0), ipadx=7)
+        self.session_clock = label(left, 'Phiên hiện tại (00g 00p 00s)', size=12, color='#CBD5E1')
+        self.session_clock.pack(anchor='w', pady=(6, 0))
         controls = ctk.CTkFrame(header, fg_color='transparent')
         controls.grid(row=0, column=1, sticky='e', padx=(12, 0))
         label(controls, 'Chu kỳ cập nhật', size=11, color='#94A3B8').grid(row=0, column=0, sticky='w', pady=(0, 4))
@@ -52,6 +58,10 @@ class App(ctk.CTk):
         self.refresh_button = self.button(controls, 'Làm mới', self.refresh_disks, 4, width=75)
         self.autostart = ctk.CTkSwitch(header, text='Khởi động cùng Windows', command=self.toggle_startup)
         self.autostart.grid(row=1, column=0, sticky='w', pady=(14, 0))
+        history_controls = ctk.CTkFrame(header, fg_color='transparent')
+        history_controls.grid(row=1, column=1, sticky='e', pady=(14, 0))
+        self.button(history_controls, 'Lịch sử ngày', self.open_history, 0, width=110)
+        self.button(history_controls, 'Mở thư mục dữ liệu', self.open_data_folder, 1, width=155)
         try:
             if startup.enabled():
                 self.autostart.select()
@@ -82,7 +92,8 @@ class App(ctk.CTk):
         self.protocol('WM_DELETE_WINDOW', self.hide_to_tray)
         self.update_idletasks()
         try:
-            self.session_hook = SessionHook(self, self.runtime.flush, self.runtime.request_stop)
+            self.session_hook = SessionHook(self, self.runtime.flush, self.runtime.request_stop,
+                                            self.runtime.suspend, self.runtime.resume)
         except Exception as exc:
             messagebox.showwarning('Lưu khi đăng xuất', f'Không cài được hook Windows: {exc}', parent=self)
         self.runtime.start()
@@ -124,6 +135,22 @@ class App(ctk.CTk):
             self.export_button.configure(state='disabled')
             self.runtime.command('export', path)
 
+    def open_history(self):
+        if self.history_window is None or not self.history_window.winfo_exists():
+            self.history_window = HistoryWindow(self, self.runtime.db)
+        else:
+            self.history_window.refresh()
+            self.history_window.deiconify()
+            self.history_window.lift()
+
+    def open_data_folder(self):
+        try:
+            if not open_data_location(self.runtime.db.path):
+                messagebox.showinfo('Database chưa được tạo',
+                                    f'Ứng dụng đang giữ dữ liệu trong RAM. File sẽ được tạo khi có sự kiện lưu:\n{self.runtime.db.path}', parent=self)
+        except OSError as exc:
+            messagebox.showerror('Không mở được thư mục', str(exc), parent=self)
+
     def hide_to_tray(self):
         if self.tray:
             self.hidden = True
@@ -141,8 +168,9 @@ class App(ctk.CTk):
     def render_latest(self, force=False):
         if self.hidden:
             return
-        revision, (rows, status, health) = self.runtime.latest()
+        revision, (rows, status, health, elapsed) = self.runtime.latest()
         if force or revision != self.rendered_revision:
+            self.session_clock.configure(text=f'Phiên hiện tại ({format_duration(elapsed)})')
             self.render(rows, status, health)
             self.rendered_revision = revision
 
@@ -183,7 +211,7 @@ class App(ctk.CTk):
         self.permission_badge.configure(text=('Admin • SMART sẵn sàng' if health else 'Admin • SMART chưa khả dụng')
                                         if self.is_admin else 'Chế độ User thường')
         self.status.configure(text=status)
-        active = {r.sample.disk.serial for r, _, _ in rows}
+        active = {row.reading.sample.disk.serial for row in rows}
         for serial in list(self.cards):
             if serial not in active:
                 self.cards.pop(serial).destroy()
@@ -192,13 +220,13 @@ class App(ctk.CTk):
         else:
             self.empty.configure(text='Chưa có dữ liệu ổ đĩa. Xem trạng thái bên dưới.')
             self.empty.grid()
-        for index, (reading, session, today) in enumerate(sorted(rows, key=lambda x: x[0].sample.disk.index)):
-            serial = reading.sample.disk.serial
+        for index, row in enumerate(sorted(rows, key=lambda x: x.reading.sample.disk.index)):
+            serial = row.reading.sample.disk.serial
             if serial not in self.cards:
                 self.cards[serial] = DriveCard(self.panel, self.is_admin)
             card = self.cards[serial]
             card.grid(row=index // 2, column=index % 2, sticky='nsew', padx=8, pady=8)
-            card.update_values(reading, session, today, health.get(serial))
+            card.update_values(row, health.get(serial))
 
     def quit_app(self):
         if self.closing:

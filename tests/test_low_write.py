@@ -103,47 +103,50 @@ def test_nvme_health_is_separate_and_throttled():
     p.close()
 
 
-def test_buffered_sql_no_per_tick_queries_or_writes(tmp_path):
-    now = [0]
-    path = tmp_path / 'history.db'
-    db = Database(path, clock=lambda: now[0])
-    statements = []
-    db.connection.set_trace_callback(statements.append)
-    for i in range(299):
-        now[0] = i
-        db.add('a', '2026-11-29', 1, 2)
-        assert db.total('a', '2026-11-29') == (i + 1, (i + 1) * 2)
-        assert not db.flush_if_due()
-    assert statements == []
-    now[0] = 300
-    assert db.flush_if_due()
-    assert sum(s == 'COMMIT' for s in statements) == 1
-    statements.clear()
-    now[0] = 600
-    db.add('a', '2026-11-29', 0, 0)
-    assert not db.flush_if_due()
-    assert statements == []
-    assert db.connection.execute('PRAGMA journal_mode').fetchone()[0] == 'memory'
-    assert db.connection.execute('PRAGMA synchronous').fetchone()[0] == 1
-    assert db.connection.execute('PRAGMA temp_store').fetchone()[0] == 2
-    assert not list(tmp_path.glob('*-wal')) and not list(tmp_path.glob('*-journal'))
+def test_ram_only_no_sql_or_file_creation_until_explicit_flush(tmp_path, monkeypatch):
+    path = tmp_path / 'new-folder' / 'history.db'
+    db = Database(path)
+    original_connect = sqlite3.connect
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, 'connect', lambda *a, **k: pytest.fail('SQL connection during RAM-only sampling'))
+        for i in range(4000):
+            db.add('a', '2026-11-29', 1, 2, .5, 'Model')
+            assert db.total('a', '2026-11-29') == (i + 1, (i + 1) * 2)
+        assert db.history()[0]['tracked_seconds'] == 2000
+        assert not path.parent.exists()
+    assert db.flush()
+    with original_connect(path) as connection:
+        assert connection.execute('SELECT read,write,tracked_seconds FROM daily').fetchone() == ('4000', '8000', 2000)
+    assert not list(tmp_path.rglob('*-wal')) and not list(tmp_path.rglob('*-journal'))
+    assert not db.flush()
     db.close()
 
 
 def test_flush_failure_preserves_pending_and_is_atomic(tmp_path):
-    db = Database(tmp_path / 'db')
+    path = tmp_path / 'db'
+    db = Database(path)
+    db.add('existing', 'day0', 1, 1)
+    db.flush()
     db.add('a', 'day1', 2**70, 3)
     db.add('b', 'day2', 4, 5)
-    db.connection.execute("CREATE TRIGGER fail_write BEFORE INSERT ON daily WHEN NEW.serial='b' BEGIN SELECT RAISE(ABORT, 'test failure'); END")
+    with sqlite3.connect(path) as connection:
+        connection.execute("CREATE TRIGGER fail_write BEFORE INSERT ON daily WHEN NEW.serial='b' BEGIN SELECT RAISE(ABORT, 'test failure'); END")
     with pytest.raises(sqlite3.IntegrityError):
         db.flush()
-    assert db.connection.execute('SELECT * FROM daily').fetchall() == []
+    with sqlite3.connect(path) as connection:
+        assert connection.execute('SELECT serial FROM daily').fetchall() == [('existing',)]
+        connection.execute('DROP TRIGGER fail_write')
     assert db.total('a') == (2**70, 3)
-    db.connection.execute('DROP TRIGGER fail_write')
     db.flush()
-    assert len(db.connection.execute('SELECT * FROM daily').fetchall()) == 2
+    with sqlite3.connect(path) as connection:
+        assert connection.execute('SELECT COUNT(*) FROM daily').fetchone()[0] == 3
     assert not db.flush()
     db.close()
+
+
+def persisted_counts(path):
+    with sqlite3.connect(path) as connection:
+        return connection.execute('SELECT read,write FROM daily').fetchone()
 
 
 def test_runtime_reset_export_and_shutdown_flush(tmp_path):
@@ -154,12 +157,12 @@ def test_runtime_reset_export_and_shutdown_flush(tmp_path):
     runtime.sample_once()
     api.bytes += 10
     runtime.sample_once()
-    assert runtime.db.connection.execute('SELECT * FROM daily').fetchall() == []
+    assert not runtime.db.path.exists()
     runtime.command('reset')
     runtime.process_commands()
     assert runtime.db.total('serial') == (10, 20)
     assert runtime.session.totals == {}
-    assert runtime.db.connection.execute('SELECT read,write FROM daily').fetchone() == ('10', '20')
+    assert persisted_counts(runtime.db.path) == ('10', '20')
     api.bytes += 10
     runtime.sample_once()
     runtime.command('export', tmp_path / 'out.csv')
@@ -168,7 +171,7 @@ def test_runtime_reset_export_and_shutdown_flush(tmp_path):
     api.bytes += 10
     runtime.sample_once()
     runtime.request_stop()
-    assert runtime.db.connection.execute('SELECT read,write FROM daily').fetchone() == ('30', '60')
+    assert persisted_counts(runtime.db.path) == ('30', '60')
     api.bytes += 10
     runtime.sample_once()
     assert runtime.db.total('serial') == (30, 60)

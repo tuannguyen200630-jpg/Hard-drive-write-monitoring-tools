@@ -1,5 +1,6 @@
-import argparse
 import sys
+sys.dont_write_bytecode = True  # Source launches must not emit project .pyc files.
+import argparse
 import os
 from pathlib import Path
 
@@ -23,7 +24,6 @@ def main():
     from src.core.win32_disk import WindowsDiskProvider
     from src.ui.app_window import App
     directory=Path(os.environ['LOCALAPPDATA'])/'PhysicalDiskMonitor'
-    directory.mkdir(parents=True,exist_ok=True)
     shell = ctypes.WinDLL('shell32', use_last_error=True)
     shell.IsUserAnAdmin.argtypes = []
     shell.IsUserAnAdmin.restype = wintypes.BOOL

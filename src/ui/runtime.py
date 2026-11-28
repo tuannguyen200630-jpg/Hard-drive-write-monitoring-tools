@@ -3,15 +3,20 @@ import atexit
 import queue
 import threading
 import time
-from datetime import date
+from datetime import datetime
+from dataclasses import replace
 from ..core.monitor import Monitor
 from ..storage.database import Database
-from .dashboard import SessionTotals, export_history
+from .dashboard import SessionTotals, DashboardRow, tracked_days, export_history
 
 
 class Runtime:
-    def __init__(self, provider, path):
+    def __init__(self, provider, path, clock=time.monotonic, wall_clock=datetime.now):
         self.provider = provider
+        self.clock = clock
+        self.wall_clock = wall_clock
+        self.suspended = False
+        self.baseline_generation = 0
         self.db = Database(path)
         self.events = queue.Queue()  # User commands/results only, never periodic samples.
         self.commands = queue.Queue()
@@ -19,7 +24,7 @@ class Runtime:
         self.wake = threading.Event()
         self.stopping = threading.Event()
         self.interval = 1.0
-        self.snapshot = ([], 'Đang tìm ổ đĩa…', {})
+        self.snapshot = ([], 'Đang tìm ổ đĩa…', {}, 0.0)
         self.revision = 0
         self.monitor = Monitor()
         self.session = SessionTotals()
@@ -33,7 +38,7 @@ class Runtime:
 
     def publish(self, rows, status):
         with self.lock:
-            self.snapshot = rows, status, dict(self.provider.health)
+            self.snapshot = rows, status, dict(self.provider.health), self.session.elapsed
             self.revision += 1
 
     def latest(self):
@@ -51,9 +56,32 @@ class Runtime:
 
     def flush(self):
         with self.lock:
-            result = self.db.flush()
+            try:
+                result = self.db.flush()
+            except Exception as exc:
+                self.storage_error = str(exc)
+                raise
             self.storage_error = None
             return result
+
+    def suspend(self):
+        with self.lock:
+            self.suspended = True
+            self.baseline_generation += 1
+            self.monitor.previous.clear()
+            self.wake.set()
+            try:
+                self.flush()
+            except Exception as exc:
+                self.events.put(('fatal', f'Không lưu được trước khi ngủ: {exc}'))
+                raise
+
+    def resume(self):
+        with self.lock:
+            self.suspended = False
+            self.baseline_generation += 1
+            self.monitor.previous.clear()
+            self.wake.set()
 
     def request_stop(self):
         # Serialized with ingestion: no sample can add bytes after the final flush.
@@ -68,18 +96,21 @@ class Runtime:
             try:
                 if name == 'reset':
                     self.flush()
-                    self.session.reset()
-                    rows, status, _ = self.snapshot
-                    self.publish([(r, (0, 0), t) for r, _, t in rows], status)
+                    with self.lock:
+                        self.session.reset()
+                        rows, status, _, _ = self.snapshot
+                        self.publish([replace(row, session=(0, 0), session_seconds=0) for row in rows], status)
                 elif name == 'export':
                     with self.lock:
                         self.flush()
-                        count = export_history(self.db.connection, argument)
+                        count = export_history(self.db, argument)
                     self.events.put(('exported', (argument, count)))
                 elif name == 'refresh':
                     self.provider.refresh()
                     self.discovery_error = None
-                    self.monitor.previous.clear()
+                    with self.lock:
+                        self.baseline_generation += 1
+                        self.monitor.previous.clear()
                 self.events.put(('done', name))
             except Exception as exc:
                 if name == 'refresh':
@@ -87,25 +118,34 @@ class Runtime:
                 self.events.put(('command_error', (name, str(exc))))
 
     def sample_once(self):
-        readings = self.monitor.update(self.provider.sample(), time.monotonic())
         with self.lock:
-            if self.stopping.is_set():
+            if self.stopping.is_set() or self.suspended:
                 return
+            generation = self.baseline_generation
+        samples = self.provider.sample()
+        now, wall = self.clock(), self.wall_clock()
+        with self.lock:
+            # A sample issued before suspend must not cross the resume boundary.
+            if self.stopping.is_set() or self.suspended or generation != self.baseline_generation:
+                return
+            readings = self.monitor.update(samples, now)
             rows = []
-            day = date.today().isoformat()
+            day = wall.date().isoformat()
+            self.session.elapsed += max((r.tracked_seconds for r in readings), default=0)
             for reading in readings:
-                serial = reading.sample.disk.serial
-                self.db.add(serial, day, reading.read_delta, reading.write_delta)
-                rows.append((reading, self.session.add(reading), self.db.total(serial, day)))
-            if self.storage_error is None:
-                try:
-                    self.db.flush_if_due()
-                except Exception as exc:
-                    # Preserve RAM and stop automatic retries; explicit actions may retry.
-                    self.storage_error = str(exc)
-            status = '\n'.join(self.provider.errors) or f'{len(rows)} ổ đang theo dõi • {time.strftime("%H:%M:%S")} • Lưu mỗi 5 phút'
+                disk = reading.sample.disk
+                # Bytes remain assigned to the sample's ending day; time is split
+                # at midnight. I/O cannot be reconstructed within an interval.
+                self.db.add(disk.serial, day, reading.read_delta, reading.write_delta, model=disk.model)
+                for measured_day, seconds in tracked_days(wall, reading.tracked_seconds):
+                    self.db.add(disk.serial, measured_day, 0, 0, seconds, disk.model)
+                totals = self.session.add(reading)
+                rows.append(DashboardRow(reading, totals, self.session.seconds[disk.serial],
+                                         self.db.stats(disk.serial, day), self.db.stats(disk.serial)))
+            status = '\n'.join(self.provider.errors) or f'{len(rows)} ổ đang theo dõi • {wall:%H:%M:%S}'
+            status += ' • Chế độ RAM-Only • Chỉ lưu khi Ngủ / Tắt máy'
             if self.discovery_error:
-                status = f'Không quét được metadata: {self.discovery_error}. Bấm Làm mới.'
+                status += f' • Không quét được metadata: {self.discovery_error}. Bấm Làm mới.'
             if self.storage_error:
                 status += f' • Chưa lưu được: {self.storage_error}'
             self.publish(rows, status)
@@ -119,27 +159,26 @@ class Runtime:
                 self.publish([], f'Không quét được ổ: {exc}. Bấm Làm mới để thử lại.')
             while not self.stopping.is_set():
                 self.wake.clear()
-                started = time.monotonic()
+                started = self.clock()
                 # Process requested actions at a sample boundary. Reset includes the
                 # last interval in persistence, then begins a clean session.
                 try:
                     self.sample_once()
                 except Exception as exc:
-                    self.monitor.previous.clear()
+                    with self.lock:
+                        self.monitor.previous.clear()
                     self.publish([], f'Lỗi bộ đếm: {exc}')
                 self.process_commands()
-                if not self.stopping.is_set():
+                if not self.stopping.is_set() and not self.suspended:
                     self.provider.refresh_health_if_due()
                 with self.lock:
                     interval = self.interval
-                self.wake.wait(max(.05, interval - (time.monotonic() - started)))
+                self.wake.wait(max(.05, interval - (self.clock() - started)))
         except Exception as exc:
             self.events.put(('fatal', str(exc)))
         finally:
-            try:
-                self.flush()
-            except Exception as exc:
-                self.events.put(('fatal', f'Dữ liệu còn trong RAM, không lưu được: {exc}'))
+            # A background failure is not permission to write: RAM remains until
+            # an explicit action, power/session event, or interpreter exit.
             self.provider.close()
 
     def close(self):

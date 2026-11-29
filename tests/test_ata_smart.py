@@ -12,10 +12,32 @@ def page(attrs):
     return data
 
 
-def test_host_sectors_and_vendor_gib():
+def test_host_counter_units_by_model():
     buf = page({241: 2**40+3, 242: 17, 233: 99})
-    for model, unit in [('generic', 512), ('SanDisk Z400s', 2**30)]:
+    for model, unit in [('generic', 512), ('SanDisk SSD', 2**30),
+                        ('DAHUA SSD', 32 * 1024**2), ('Samsung SSD', 512),
+                        ('Z400s', 2**30)]:
         assert decode_ata_smart(buf, model) == AtaHealth(17*unit, (2**40+3)*unit)
+
+
+def test_unknown_model_fallback_and_known_sector_units():
+    buf = page({9: 51, 241: 9_765_625, 242: 17})
+    assert decode_ata_smart(buf) == AtaHealth(17 * 32 * 1024**2, 5 * 10**9)
+    assert decode_ata_smart(buf, 'Samsung') == AtaHealth(17 * 512, 5 * 10**9)
+    assert decode_ata_smart(page({9: 50, 242: 17})) == AtaHealth(read=17 * 512)
+
+
+def test_gib_model_capacity_guard():
+    capacity = 256 * 1024**3
+    raw_limit = 500 * 256
+    buf = page({9: 4999, 241: raw_limit + 1, 242: raw_limit})
+    assert decode_ata_smart(buf, 'ADATA', capacity_bytes=capacity) == AtaHealth(
+        raw_limit * 1024**3, (raw_limit + 1) * 32 * 1024**2)
+    assert decode_ata_smart(buf, 'ADATA') == AtaHealth(
+        raw_limit * 1024**3, (raw_limit + 1) * 1024**3)
+    buf = page({9: 5000, 241: raw_limit + 1})
+    assert decode_ata_smart(buf, 'ADATA', capacity_bytes=capacity) == AtaHealth(
+        write=(raw_limit + 1) * 1024**3)
 
 
 def test_hdd_and_rejected_pages():

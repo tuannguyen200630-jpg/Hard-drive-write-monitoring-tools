@@ -22,6 +22,21 @@ class Performance(c.Structure):
 
 SMART_RCV_DRIVE_DATA = 0x0007C088
 IOCTL_ATA_PASS_THROUGH = 0x0004D02C
+ATA_GIB = 1024**3
+ATA_32_MIB = 32 * 1024**2
+ATA_SECTOR_BYTES = 512
+ATA_MODEL_UNITS = {
+    ATA_GIB: (
+        'sandisk', 'western digital', 'wdc', 'wd blue', 'wd green', 'wd red',
+        'adata', 'transcend', 'corsair', 'sk hynix', 'hynix',
+    ),
+    ATA_32_MIB: (
+        'dahua', 'kingston', 'lexar', 'hikvision', 'hiksemi', 'colorful',
+        'gigabyte', 'team', 't-force', 'pny', 'apacer', 'patriot', 'netac',
+        'kingspec', 'biwin', 'hp ssd', 'plextor', 'toshiba', 'kioxia',
+    ),
+    ATA_SECTOR_BYTES: ('samsung', 'crucial', 'micron', 'intel'),
+}
 
 
 @dataclass(frozen=True)
@@ -32,7 +47,7 @@ class AtaHealth:
     temperature: int | None = None
 
 
-def decode_ata_smart(page, model='', kind='SSD'):
+def decode_ata_smart(page, model='', kind='SSD', capacity_bytes=None):
     if len(page) != 512 or not any(page[:2]) or sum(page) % 256:
         return None
     attrs = {page[i]: int.from_bytes(page[i+5:i+11], 'little')
@@ -42,17 +57,29 @@ def decode_ata_smart(page, model='', kind='SSD'):
         if 9 in attrs or temp is not None:
             return AtaHealth(hours=attrs.get(9), temperature=None if temp is None else temp & 255)
         return None
-    # smartmontools drivedb: Z400s uses GiB; 173 counts erase cycles,
-    # 233 can count NAND writes, neither measures host writes on this model.
-    gib = re.search(r'Z400s|SD8S[BFN]AT128G1(?:00|12)2', model or '', re.I)
-    unit = 2**30 if gib else 512
+    model_name = (model or '').casefold()
+    model_unit = next(
+        (unit for unit, names in ATA_MODEL_UNITS.items() if any(name in model_name for name in names)),
+        None,
+    )
+    if model_unit is None and re.search(r'z400s|sd8s[bfn]at128g1(?:00|12)2', model_name):
+        model_unit = ATA_GIB
+    hours = attrs.get(0x09)
+
     def count(primary, alternate):
-        if primary in attrs:
-            return attrs[primary] * unit
-        if alternate in attrs:
-            return attrs[alternate] * 512
-        return None
-    read, write = count(242, 245), count(241, 246)
+        raw = attrs.get(primary)
+        if raw is None:
+            raw = attrs.get(alternate)
+            return None if raw is None else raw * ATA_SECTOR_BYTES
+        total = raw * (model_unit or ATA_SECTOR_BYTES)
+        if model_unit is None and hours is not None and hours > 50 and total < 5 * 10**9:
+            return raw * ATA_32_MIB
+        if (model_unit == ATA_GIB and capacity_bytes and capacity_bytes > 0
+                and hours is not None and hours < 5000 and total > 500 * capacity_bytes):
+            return raw * ATA_32_MIB
+        return total
+
+    read, write = count(0xF2, 245), count(0xF1, 246)
     return AtaHealth(read, write) if read is not None or write is not None else None
 
 
@@ -142,7 +169,7 @@ class WindowsDiskProvider(DiskProvider):
         return OSError(f'Win32 error {getattr(c, "get_last_error", lambda: 0)()}')
 
     def inventory(self):
-        script = '''$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new(); @(Get-Disk | ForEach-Object { $d=$_; $p=Get-PhysicalDisk | Where-Object { $_.DeviceId -eq [string]$d.Number }; [pscustomobject]@{index=$d.Number;serial=$d.SerialNumber;model=$d.FriendlyName;kind=if($d.BusType -eq 'NVMe'){'NVMe'}elseif($p.MediaType){[string]$p.MediaType}else{'Unknown'};volumes=((Get-Partition -DiskNumber $d.Number | Where-Object DriveLetter | ForEach-Object { "$($_.DriveLetter):" }) -join ', ')} }) | ConvertTo-Json -Compress'''
+        script = '''$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new(); @(Get-Disk | ForEach-Object { $d=$_; $p=Get-PhysicalDisk | Where-Object { $_.DeviceId -eq [string]$d.Number }; [pscustomobject]@{index=$d.Number;serial=$d.SerialNumber;model=$d.FriendlyName;size=$d.Size;kind=if($d.BusType -eq 'NVMe'){'NVMe'}elseif($p.MediaType){[string]$p.MediaType}else{'Unknown'};volumes=((Get-Partition -DiskNumber $d.Number | Where-Object DriveLetter | ForEach-Object { "$($_.DriveLetter):" }) -join ', ')} }) | ConvertTo-Json -Compress'''
         output = subprocess.check_output(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script], creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
         data = json.loads(output.decode('utf-8-sig'))
         return data if isinstance(data, list) else ([data] if data else [])
@@ -160,7 +187,8 @@ class WindowsDiskProvider(DiskProvider):
                 for disk in wmi.WMI().Win32_DiskDrive():
                     volumes = [v.DeviceID for p in disk.associators('Win32_DiskDriveToDiskPartition') for v in p.associators('Win32_LogicalDiskToPartition')]
                     rows.append(dict(index=disk.Index, serial=disk.SerialNumber, model=disk.Model,
-                                     kind='Unknown', volumes=', '.join(volumes)))
+                                     kind='Unknown', volumes=', '.join(volumes),
+                                     size=disk.Size))
                 return rows
             finally:
                 pythoncom.CoUninitialize()
@@ -184,7 +212,9 @@ class WindowsDiskProvider(DiskProvider):
                     offset = int.from_bytes(descriptor.raw[24:28], 'little')
                     if not serial and 0 < offset < count.value:
                         serial = descriptor.raw[offset:count.value].split(b'\0')[0].decode('ascii', 'replace').strip()
-                candidates.append((Disk(int(row['index']), serial, row['model'], row['kind'], row['volumes']), handle))
+                disk = Disk(int(row['index']), serial, row['model'], row['kind'],
+                            row['volumes'], int(row.get('size') or 0))
+                candidates.append((disk, handle))
             except Exception as exc:
                 errors.append(f"Disk {row['index']}: {exc}")
         counts = Counter(d.serial for d, _ in candidates)
@@ -210,7 +240,7 @@ class WindowsDiskProvider(DiskProvider):
                 if page is None:
                     missing.append(disk)
                 else:
-                    health = decode_ata_smart(page, disk.model, disk.kind)
+                    health = decode_ata_smart(page, disk.model, disk.kind, disk.capacity_bytes)
                     if health:
                         self._ata_health[disk.serial] = health
             if missing and self._epoch == 1:

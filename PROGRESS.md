@@ -89,3 +89,10 @@ Mốc này thay thế cơ chế flush mỗi 5 phút ở phiên bản trước.
 - Kiểm tra kích thước và checksum trang SMART, giải mã raw48. F1/F2 dùng sector 512 byte theo quy ước mặc định; profile Z400s 128 GB dùng GiB theo smartmontools drivedb. F6/F5 là fallback sector; cách diễn giải phụ thuộc firmware. Không suy ra byte ghi host từ chỉ số hao mòn AD/E9 hay đổi đơn vị chỉ dựa vào độ lớn.
 - Thử Get-StorageReliabilityCounter một lần khi startup nếu driver không trả trang ATA. Chỉ lấy ReadBytesTotal/WriteBytesTotal nếu provider cung cấp và khớp serial. HDD hiển thị giờ bật và nhiệt độ khi có, nếu thiếu cả hai hiển thị Không hỗ trợ (HDD).
 - Kiểm thử parser và mô phỏng AHCI fallback trên Linux. Cần đối chiếu CrystalDiskInfo/smartctl trên từng firmware, đặc biệt đơn vị host writes của Dahua C800 lite. Chưa đo Event Log hoặc kiểm thử driver Windows thật.
+
+## Giải mã ATA SMART cho SSD SATA — 2026-11-30
+
+- [x] Tra hệ số cho SMART 0xF1 và 0xF2 theo model SSD SATA: 1 GiB, 32 MiB hoặc 512 B.
+- [x] Dùng giờ bật máy và dung lượng vật lý để kiểm tra từng bộ đếm đọc/ghi. Dung lượng lấy từ Get-Disk hoặc WMI.
+- [x] 5 bài kiểm thử ATA SMART đạt, gồm Dahua, SanDisk, Samsung và các ngưỡng chuyển hệ số. `python -m compileall src` đạt.
+- Bộ kiểm thử đầy đủ có 36 bài đạt và 1 lỗi ở `test_runtime_reset_export_and_shutdown_flush`. Lỗi cũng tái hiện trên mã trước thay đổi.

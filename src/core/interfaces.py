@@ -8,6 +8,7 @@ class Disk:
     model: str
     kind: str
     volumes: str
+    capacity_bytes: int = 0
 
 @dataclass(frozen=True)
 class Sample:

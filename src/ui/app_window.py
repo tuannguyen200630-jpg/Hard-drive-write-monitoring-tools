@@ -135,7 +135,7 @@ class App(ctk.CTk):
             self.hide_button.configure(state='disabled')
             self.tray_error = str(exc)
         self.protocol('WM_DELETE_WINDOW', self.hide_to_tray)
-        self.update_idletasks()
+        self.update()
         try:
             self.session_hook = SessionHook(self, self.runtime.flush, self.runtime.request_stop,
                                             self.runtime.suspend, self.runtime.resume)

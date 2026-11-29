@@ -8,8 +8,8 @@
 - [x] GUI dark mode, worker I/O riêng, system tray, single-instance mutex.
 - [x] Script PyInstaller và tài liệu giới hạn đo đạc.
 - [x] Unit test trên Linux.
-- [ ] Kiểm chứng ABI/API, GUI/tray và độ chính xác trên Windows thật.
-- [ ] Build và smoke-test exe Windows 10/11 trên máy sạch.
+- [x] Kiểm chứng ABI/API và GUI/tray trên Windows 10 thật. Đọc được bộ đếm Win32 và SMART qua driver trên máy hiện tại.
+- [ ] Smoke-test exe trên bản cài Windows sạch, gồm Windows 11.
 
 ## Dashboard UI/UX — 2026-11-29
 
@@ -25,7 +25,7 @@
 - [x] Không giả lập SMART: provider hiện chưa cung cấp dữ liệu này. Admin hiển thị “SMART chưa khả dụng” / “Chưa có dữ liệu SMART”; User hiển thị “Cần quyền Admin”. Không lấy tổng SQLite làm số liệu từ xuất xưởng. Loại ổ giữ theo dữ liệu provider, không suy đoán mọi SSD đều là SATA.
 - [x] `python -m pytest -q`: 6 passed (gồm reset phiên không thay đổi lịch sử và CSV nhiều ngày/ổ, số lớn, tiếng Việt).
 - [x] `python -m compileall src` và `git diff --check`: đạt.
-- [ ] Kiểm tra hiển thị, DPI/resize, thao tác toolbar và tray trực tiếp trên Windows; môi trường hiện tại Linux không có display để xác nhận bằng mắt.
+- [x] Kiểm tra giao diện Tk ở 96 DPI và resize 1200×780 trên Windows 10. Đổi theme, ngôn ngữ, mở lịch sử và thu/khôi phục từ tray.
 - Safe-Stop: không phát sinh vòng retry lỗi; không thay đổi logic đo đạc để phục vụ UI.
 
 ## Ultra low-write / background runtime — 2026-11-29
@@ -43,7 +43,8 @@
 - [x] Giữ dashboard hai cột và màu Đọc/Ghi; thêm Làm mới và switch startup, hiển thị SMART NVMe thật khi có.
 - [x] 18 pytest passed: ABI Windows 88 byte, hot path 100 samples không inventory/open/close, lỗi handle không retry, throttle SMART và descriptor không hợp lệ, SQL-free ticks, flush 300 giây/zero skip, rollback giữ pending, reset/export/exit/atexit, snapshot bounded, Registry scoped và shutdown/cancel callbacks.
 - [x] python -m compileall src và git diff --check đạt.
-- [ ] Kiểm chứng thực tế Windows 10/11: mức ghi Event Log trước/sau (ít nhất 10 phút), shutdown/logoff thật, tray/--minimized, autostart, driver NVMe/SATA và build exe. Linux tests dùng API giả có kiểm soát, chưa thay thế kiểm tra phần cứng thật.
+- [x] Xác nhận driver NVMe/SATA thật và build exe trên Windows 10. Kiểm tra hook cho logoff bằng thông điệp gửi vào cửa sổ kiểm thử.
+- [ ] Kiểm chứng autostart qua đăng nhập thật và hành vi khi hệ thống shutdown/logoff thật. Lượt này giữ nguyên phiên Windows đang dùng.
 - Đánh đổi đã ghi README: mất điện/kill cưỡng bức có thể mất RAM chưa flush; MEMORY journal có nguy cơ hỏng DB khi crash giữa commit. Không cam kết vật lý 0 B/s hoặc vô hiệu hóa Windows Event Log.
 - Safe-Stop: không retry thao tác lỗi quá 3 lần; không có lỗi test hoặc vòng retry trong lượt này. Không còn bước triển khai bị chặn; phần đo lường Windows cần thực hiện trên máy thật.
 
@@ -64,7 +65,8 @@ Mốc này thay thế cơ chế flush mỗi 5 phút ở phiên bản trước.
 - [x] Khởi chạy nguồn autostart thêm -B, main tắt ghi bytecode cho các import sau entry; README hướng dẫn python -B khi chạy module.
 - [x] 29 pytest passed: hơn 2 giờ mô phỏng không timer flush; không SQL/file creation trong vòng RAM; migrate trì hoãn và bảo toàn byte; sleep/resume và mẫu đang dở; chuyển ngày; header nhiều ổ; reset/export/exit/atexit; worker lỗi không flush; hook power/session; Explorer không tạo file.
 - [x] python -m compileall src, git diff --check đạt; requirements.txt giữ nguyên.
-- [ ] Cần kiểm tra trực tiếp Windows 10/11: Sleep/Hibernate thật, shutdown/logoff, hiển thị bảng/card, Explorer và đo I/O bằng Process Monitor. Linux tests dùng mock Win32, không xác nhận OS thực sự ghi vật lý 0 byte.
+- [x] Kiểm tra bảng, thẻ ổ và luồng suspend/resume/logoff qua thông điệp Win32 mô phỏng, gửi riêng tới cửa sổ kiểm thử.
+- [ ] Kiểm chứng Sleep/Hibernate, shutdown/logoff thật và đo I/O vật lý bằng Process Monitor.
 - Giới hạn cập nhật: khi mất điện/kill có thể mất toàn bộ dữ liệu từ lần lưu theo sự kiện gần nhất, không còn giới hạn 5 phút. MEMORY journal vẫn có rủi ro crash giữa commit; OS paging, filesystem metadata và giải nén PyInstaller nằm ngoài cam kết không ghi SQLite của vòng đo.
 - Safe-Stop: không có retry lỗi lặp lại hoặc kiểm thử thất bại trong lượt này.
 
@@ -108,7 +110,27 @@ Mốc này thay thế cơ chế flush mỗi 5 phút ở phiên bản trước.
 
 - [x] Thêm bộ dịch cho dashboard, thẻ ổ đĩa, tiến trình, lịch sử, trạng thái, hộp thoại và menu khay hệ thống.
 - [x] Đổi ngôn ngữ trực tiếp từ thanh điều khiển. Giữ bộ lọc và giao diện màu đang chọn. Các cửa sổ đang mở cập nhật ngay.
-- [x] Tiếng Việt là mặc định. Lưu mã ngôn ngữ vào kho tùy chọn SQLite hiện có khi người dùng đổi ngôn ngữ.
+- [x] English là mặc định cho lần mở đầu. Lưu mã ngôn ngữ vào kho tùy chọn SQLite hiện có khi người dùng đổi ngôn ngữ.
 - [x] 42 bài pytest đạt, gồm kiểm tra khóa dịch, tham số định dạng và tương thích với tùy chọn giao diện màu đã lưu. `python -m compileall src` đạt.
 - [x] Kiểm tra Tk trên Windows với dữ liệu giả lập, xác nhận đổi ngôn ngữ tại chỗ và tải lại tùy chọn khi mở ứng dụng. Kiểm tra nhãn menu tray bằng pystray với cập nhật biểu tượng được giả lập.
 - [x] Cố định đồng hồ trong bài kiểm thử reset/xuất/thoát để các mẫu liên tiếp luôn có thời điểm khác nhau.
+
+## Kiểm chứng trên Windows 10 — 2026-11-30
+
+- [x] Bật lại `python -m pytest -q` trong `build.bat`. 42 bài đạt, `python -m compileall src` đạt và PyInstaller tạo `dist\PhysicalDiskMonitor.exe`.
+- [x] Hồ sơ mới mở bằng English. Đổi qua Tiếng Việt rồi về English cập nhật cả bảng lịch sử đang mở. Sửa thứ tự khởi tạo Tk để cửa sổ chế độ thường hiển thị khi vào vòng lặp giao diện.
+- [x] Windows 10 22H2, build 19045. `DISK_PERFORMANCE` đúng 88 byte. Đọc được bộ đếm thực trên 4 ổ, gồm 2 SATA SSD, 1 NVMe và 1 USB.
+- [x] Truy vấn thành công SMART NVMe và các trang ATA 512 byte của cả 2 ổ SATA SSD trong ba vòng. Số handle tiến trình sau mỗi lần đóng provider đều là 200.
+- [x] `PhysicalDiskMonitor_KernelIO` khởi tạo và đóng thành công qua hai vòng. Truy vấn live xác nhận mode system logger và cờ DiskIo `0x100`.
+- [x] Gửi thông điệp Win32 tới HWND kiểm thử. Suspend, resume, query kết thúc phiên, hủy kết thúc và kết thúc phiên gọi đúng callback. Phiên Windows thật không bị gián đoạn.
+- [x] Đo Windows Event Log trong 600,7 giây khi ứng dụng chạy nền. `Application` có 2 bản ghi trong 10 phút trước đó và 0 trong lúc đo. `System` tương ứng 1 và 0. Ứng dụng thoát sau khi đo.
+- [x] Chạy `python -B -m src.main` và exe mới ở cả chế độ thường lẫn `--minimized`, dùng hồ sơ ứng dụng thử nghiệm. Bản thu nhỏ khởi động ẩn, hiện lại qua tray, hiển thị `Admin • SMART ready` và đọc được 4 ổ. Cả ba lần thử thoát bằng Exit với mã 0. Truy vấn ETW sau khi thoát trả mã 4201, xác nhận session không còn chạy.
+- [x] Nút mở thư mục dữ liệu gọi Explorer và chọn được file lịch sử thử nghiệm.
+
+## Đề xuất mục tiêu tính năng tiếp theo (Chưa triển khai)
+
+- [ ] Hiển thị nhiệt độ thời gian thực (°C), Health %, Power-On Hours và Power Cycle Count từ SMART trên từng thẻ ổ cứng.
+- [ ] Nâng cấp Khởi động cùng Windows từ Registry `HKCU\Run` sang Task Scheduler với trigger `ONLOGON` và quyền `HIGHEST`, để ứng dụng chạy ngầm ở chế độ Administrator sau khi tác vụ đã được đăng ký.
+- [ ] Cảnh báo qua System Tray hoặc Windows Notification khi nhiệt độ SSD vượt ngưỡng, tiến trình ghi bất thường kéo dài hoặc tuổi thọ SSD xuống thấp.
+- [ ] Thêm biểu đồ cột/đường theo 7 và 30 ngày trong Lịch sử ngày, mức ghi trung bình (GB/ngày) và ước tính thời gian sử dụng còn lại dựa trên TBW.
+- [ ] Thêm quy tắc ghim hoặc ẩn tiến trình trong tab Tiến trình (Disk I/O) và thống kê các tiến trình ghi nhiều dữ liệu nhất trong phiên trên RAM.

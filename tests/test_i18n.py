@@ -20,7 +20,7 @@ def test_catalogs_have_matching_keys_and_placeholders():
 
 
 def test_current_language_formats_existing_notices_and_durations():
-    locale = Locale()
+    locale = Locale('vi')
     status = (
         Notice('disk_retry', index=2, error=ValueError(Notice('invalid_counter'))),
         Notice('ram_only'),
@@ -36,7 +36,7 @@ def test_current_language_formats_existing_notices_and_durations():
 
 def test_language_preference_defaults_without_writes_and_coexists_with_theme(tmp_path):
     path = tmp_path / 'preferences.sqlite3'
-    assert load_language(path) == DEFAULT_LANGUAGE
+    assert load_language(path) == DEFAULT_LANGUAGE == Locale().language == 'en'
     assert not path.exists()
     save_theme(path, DEFAULT)
     assert load_language(path) == DEFAULT_LANGUAGE

@@ -1,7 +1,7 @@
 from ..core.interfaces import Notice
 
 
-DEFAULT_LANGUAGE = 'vi'
+DEFAULT_LANGUAGE = 'en'
 LANGUAGES = {'vi': 'Tiếng Việt', 'en': 'English'}
 
 _MESSAGES = {

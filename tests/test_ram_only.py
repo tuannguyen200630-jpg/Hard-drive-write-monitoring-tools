@@ -7,6 +7,7 @@ from src.core.interfaces import Disk, Sample
 from src.core.monitor import Monitor
 from src.storage.database import Database
 from src.ui.dashboard import format_duration, format_total_duration, tracked_days
+from src.ui.i18n import Locale
 from src.ui.runtime import Runtime
 from src.ui.windows_session import SessionHook, WM_POWERBROADCAST, PBT_APMSUSPEND, PBT_APMRESUMEAUTOMATIC
 from src.ui import data_folder
@@ -128,9 +129,10 @@ def test_no_timer_flush_even_after_hours_of_sampling(tmp_path, monkeypatch):
 
 def test_tracked_time_midnight_and_formatting():
     assert list(tracked_days(datetime(2026, 11, 29, 0, 0, 1), 2)) == [('2026-11-28', 1), ('2026-11-29', 1)]
-    assert format_duration(5055) == '01g 24p 15s'
-    assert format_duration(13500, compact=True) == '03g 45p'
-    assert format_total_duration(2 * 86400 + 5 * 3600) == '2 ngày • 5 giờ'
+    vietnamese = Locale('vi')
+    assert format_duration(5055) == '01h 24m 15s'
+    assert format_duration(13500, compact=True, locale=vietnamese) == '03g 45p'
+    assert format_total_duration(2 * 86400 + 5 * 3600, locale=vietnamese) == '2 ngày • 5 giờ'
 
 
 def test_invalid_or_missing_sample_does_not_add_time():

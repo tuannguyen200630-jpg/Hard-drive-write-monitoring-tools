@@ -162,6 +162,11 @@ def test_runtime_reset_export_and_shutdown_flush(tmp_path):
     runtime.process_commands()
     assert runtime.db.total('serial') == (10, 20)
     assert runtime.session.totals == {}
+    assert runtime.session.seconds == {}
+    assert runtime.session.elapsed == 0
+    reset_row = runtime.latest()[1][0][0]
+    assert reset_row.session == (0, 0)
+    assert reset_row.session_seconds == 0
     assert persisted_counts(runtime.db.path) == ('10', '20')
     api.bytes += 10
     runtime.sample_once()

@@ -1,4 +1,10 @@
-from src.core.process_io import Ledger, ACTIVITY, ALL, PHYSICAL, CACHED, BOTH
+import ctypes
+import sys
+from types import ModuleType, SimpleNamespace
+
+import pytest
+
+from src.core.process_io import KernelDiskTrace, Ledger, ACTIVITY, ALL, PHYSICAL, CACHED, BOTH
 
 
 def test_reuse_exit_and_rates():
@@ -34,3 +40,68 @@ def test_extent_filter_distinguishes_partitions_and_unmapped_io():
     ranges = {0:[(0,100,'C:'),(100,200,'F:')]}
     assert physical_location(ranges,0,110,10)=='F:'
     assert physical_location(ranges,0,95,10)=='Disk 0'
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_kernel_trace_stops_stale_session_before_each_start(monkeypatch, legacy):
+    calls = []
+    name = 'PhysicalDiskMonitor_KernelIO'
+    fallback = 'NT Kernel Logger'
+    realtime, system_logger = 0x100, 0x02000000
+
+    class TraceProperties:
+        def __init__(self):
+            self.config = SimpleNamespace(LogFileMode=realtime, Wnode=SimpleNamespace(Guid=None))
+
+        def get(self):
+            return SimpleNamespace(contents=self.config)
+
+    def control(handle, session, props, code):
+        assert code == 1
+        calls.append(('stop', session, handle.value))
+        return 4201 if session == name and not handle.value else 0
+
+    def start(handle, session, props):
+        config = props.contents
+        calls.append(('start', session, config.LogFileMode))
+        assert config.EnableFlags == 0x100
+        assert (config.Wnode.Guid is None) == (session == name)
+        assert calls[-2] == ('stop', session, 0)
+        if legacy and session == name:
+            return 183
+        handle._obj.value = 42
+        return 0
+
+    class EventConsumer:
+        def __init__(self, session, event_callback):
+            self.session = session
+            assert event_callback is callback
+
+        def start(self):
+            calls.append(('consume', self.session))
+
+        def stop(self):
+            calls.append(('close', self.session))
+
+    callback = object()
+    package = ModuleType('etw')
+    package.GUID = str
+    package.evntrace = SimpleNamespace(
+        TRACEHANDLE=ctypes.c_uint64, KERNEL_LOGGER_NAME=fallback, EVENT_TRACE_CONTROL_STOP=1,
+        EVENT_TRACE_FLAG_DISK_IO=0x100, EVENT_TRACE_SYSTEM_LOGGER_MODE=system_logger,
+        ControlTraceW=control, StartTraceW=start,
+    )
+    module = ModuleType('etw.etw')
+    module.EventConsumer = EventConsumer
+    module.TraceProperties = TraceProperties
+    monkeypatch.setitem(sys.modules, 'etw', package)
+    monkeypatch.setitem(sys.modules, 'etw.etw', module)
+
+    trace = KernelDiskTrace(callback)
+    trace.stop()
+
+    expected = [('stop', name, 0), ('start', name, realtime | system_logger)]
+    if legacy:
+        expected += [('stop', fallback, 0), ('start', fallback, realtime)]
+    active = fallback if legacy else name
+    assert calls == expected + [('consume', active), ('stop', active, 42), ('close', active)]

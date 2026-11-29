@@ -160,6 +160,55 @@ class Ledger:
                 yield key,name,path,', '.join(sorted(disks)) or '—',v
 
 
+class KernelDiskTrace:
+    SESSION_NAME = 'PhysicalDiskMonitor_KernelIO'
+    SESSION_NOT_RUNNING = 4201
+    MORE_DATA = 234
+    LEGACY_FALLBACK_ERRORS = (50, 87, 183, 1450)
+
+    def __init__(self, callback):
+        from etw import GUID, evntrace
+        from etw.etw import EventConsumer, TraceProperties
+
+        self.api = evntrace
+        self.properties = TraceProperties
+        self.handle = evntrace.TRACEHANDLE()
+        for self.name in (self.SESSION_NAME, evntrace.KERNEL_LOGGER_NAME):
+            self.stop_session(evntrace.TRACEHANDLE(0))
+            properties = TraceProperties()
+            config = properties.get().contents
+            config.EnableFlags = evntrace.EVENT_TRACE_FLAG_DISK_IO
+            if self.name == self.SESSION_NAME:
+                config.LogFileMode |= evntrace.EVENT_TRACE_SYSTEM_LOGGER_MODE
+            else:
+                config.Wnode.Guid = GUID('{9E814AAD-3204-11D2-9A82-006008A86939}')
+            status = evntrace.StartTraceW(c.byref(self.handle), self.name, properties.get())
+            if status == 0:
+                break
+            if self.name != self.SESSION_NAME or status not in self.LEGACY_FALLBACK_ERRORS:
+                raise c.WinError(status)
+
+        try:
+            self.consumer = EventConsumer(self.name, event_callback=callback)
+            self.consumer.start()
+        except Exception:
+            self.stop_session(self.handle)
+            raise
+
+    def stop_session(self, handle):
+        properties = self.properties()
+        status = self.api.ControlTraceW(handle, self.name, properties.get(),
+                                       self.api.EVENT_TRACE_CONTROL_STOP)
+        if status not in (0, self.SESSION_NOT_RUNNING, self.MORE_DATA):
+            raise c.WinError(status)
+
+    def stop(self):
+        try:
+            self.stop_session(self.handle)
+        finally:
+            self.consumer.stop()
+
+
 class ProcessMonitor:
     def __init__(self, admin):
         self.admin = admin
@@ -204,16 +253,10 @@ class ProcessMonitor:
             if self.admin:
                 try:
                     self.extents = volume_extents()
-                    from etw import ETW, GUID, ProviderInfo
-                    provider = ProviderInfo('Kernel', GUID('{9E814AAD-3204-11D2-9A82-006008A86939}'), any_keywords=0x100, all_keywords=0)
-                    self.trace = ETW(session_name='NT Kernel Logger', providers=[provider], event_callback=self.event, ignore_exists_error=False)
-                    self.trace.start()
+                    self.trace = KernelDiskTrace(self.event)
                     self.status = 'ETW trực tiếp • DiskIo'
                 except Exception as exc:
                     self.status = f'ETW không khả dụng: {exc}. Đang dùng Cached.'
-                    if self.trace and self.trace.provider and self.trace.provider.session_handle.value and not self.trace.provider.kernel_trace_was_running:
-                        self.trace.provider.stop()
-                    self.trace = None
             last = time.monotonic()
             while not self.stop_event.is_set():
                 if self.refresh_requested.is_set():

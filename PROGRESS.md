@@ -96,3 +96,10 @@ Mốc này thay thế cơ chế flush mỗi 5 phút ở phiên bản trước.
 - [x] Dùng giờ bật máy và dung lượng vật lý để kiểm tra từng bộ đếm đọc/ghi. Dung lượng lấy từ Get-Disk hoặc WMI.
 - [x] 5 bài kiểm thử ATA SMART đạt, gồm Dahua, SanDisk, Samsung và các ngưỡng chuyển hệ số. `python -m compileall src` đạt.
 - Bộ kiểm thử đầy đủ có 36 bài đạt và 1 lỗi ở `test_runtime_reset_export_and_shutdown_flush`. Lỗi cũng tái hiện trên mã trước thay đổi.
+
+## Khởi động lại session ETW — 2026-11-30
+
+- [x] Gọi ControlTraceW với EVENT_TRACE_CONTROL_STOP trước mỗi lần StartTraceW.
+- [x] Ưu tiên PhysicalDiskMonitor_KernelIO với EVENT_TRACE_SYSTEM_LOGGER_MODE và cờ DiskIo. Dọn NT Kernel Logger trước khi dùng session này làm dự phòng.
+- [x] Kiểm thử luồng session riêng và fallback khi gặp WinError 183. `python -m compileall src` đạt.
+- Bộ kiểm thử đầy đủ có 38 bài đạt và 1 lỗi reset phiên đã tái hiện trên mã trước thay đổi. Kiểm thử ETW dùng Win32 API giả lập.

@@ -103,3 +103,12 @@ Mốc này thay thế cơ chế flush mỗi 5 phút ở phiên bản trước.
 - [x] Ưu tiên PhysicalDiskMonitor_KernelIO với EVENT_TRACE_SYSTEM_LOGGER_MODE và cờ DiskIo. Dọn NT Kernel Logger trước khi dùng session này làm dự phòng.
 - [x] Kiểm thử luồng session riêng và fallback khi gặp WinError 183. `python -m compileall src` đạt.
 - Bộ kiểm thử đầy đủ có 38 bài đạt và 1 lỗi reset phiên đã tái hiện trên mã trước thay đổi. Kiểm thử ETW dùng Win32 API giả lập.
+
+## Giao diện Tiếng Việt và English — 2026-11-30
+
+- [x] Thêm bộ dịch cho dashboard, thẻ ổ đĩa, tiến trình, lịch sử, trạng thái, hộp thoại và menu khay hệ thống.
+- [x] Đổi ngôn ngữ trực tiếp từ thanh điều khiển. Giữ bộ lọc và giao diện màu đang chọn. Các cửa sổ đang mở cập nhật ngay.
+- [x] Tiếng Việt là mặc định. Lưu mã ngôn ngữ vào kho tùy chọn SQLite hiện có khi người dùng đổi ngôn ngữ.
+- [x] 42 bài pytest đạt, gồm kiểm tra khóa dịch, tham số định dạng và tương thích với tùy chọn giao diện màu đã lưu. `python -m compileall src` đạt.
+- [x] Kiểm tra Tk trên Windows với dữ liệu giả lập, xác nhận đổi ngôn ngữ tại chỗ và tải lại tùy chọn khi mở ứng dụng. Kiểm tra nhãn menu tray bằng pystray với cập nhật biểu tượng được giả lập.
+- [x] Cố định đồng hồ trong bài kiểm thử reset/xuất/thoát để các mẫu liên tiếp luôn có thời điểm khác nhau.

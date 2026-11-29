@@ -1,6 +1,7 @@
 import ctypes as c
 import sqlite3
 import struct
+from datetime import datetime
 from types import SimpleNamespace
 import pytest
 from src.storage.database import Database
@@ -153,7 +154,9 @@ def test_runtime_reset_export_and_shutdown_flush(tmp_path):
     api = FakeAPI()
     p = provider(api)
     p.refresh()
-    runtime = Runtime(p, tmp_path / 'db')
+    clock = iter(range(5))
+    runtime = Runtime(p, tmp_path / 'db', clock=clock.__next__,
+                      wall_clock=lambda: datetime(2026, 11, 30, 12))
     runtime.sample_once()
     api.bytes += 10
     runtime.sample_once()

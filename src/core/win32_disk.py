@@ -8,7 +8,7 @@ import struct
 import subprocess
 import time
 from collections import Counter
-from .interfaces import Disk, Sample, DiskProvider
+from .interfaces import Disk, Sample, DiskProvider, Notice
 
 IOCTL_DISK_PERFORMANCE = 0x00070020
 IOCTL_STORAGE_QUERY_PROPERTY = 0x002D1400
@@ -200,7 +200,7 @@ class WindowsDiskProvider(DiskProvider):
         for row in rows:
             handle = self.api.CreateFileW(r'\\.\PhysicalDrive' + str(row['index']), 0, 3, None, 3, 0, None)
             if handle in (None, c.c_void_p(-1).value):
-                errors.append(f"Disk {row['index']}: {self.api_error()}")
+                errors.append(Notice('disk_error', index=row['index'], error=self.api_error()))
                 continue
             self._handles.append(handle)
             try:
@@ -216,12 +216,12 @@ class WindowsDiskProvider(DiskProvider):
                             row['volumes'], int(row.get('size') or 0))
                 candidates.append((disk, handle))
             except Exception as exc:
-                errors.append(f"Disk {row['index']}: {exc}")
+                errors.append(Notice('disk_error', index=row['index'], error=exc))
         counts = Counter(d.serial for d, _ in candidates)
         self._disks = []
         for disk, handle in candidates:
             if not disk.serial or counts[disk.serial] != 1:
-                errors.append(f'Disk {disk.index}: missing/duplicate serial; skipped')
+                errors.append(Notice('disk_serial_error', index=disk.index))
             else:
                 self._disks.append((disk, handle))
         self._epoch += 1
@@ -260,19 +260,19 @@ class WindowsDiskProvider(DiskProvider):
         result = []
         for disk, handle in self._disks:
             if handle in self._failed:
-                self.errors.append(f'Disk {disk.index}: unavailable; click Làm mới')
+                self.errors.append(Notice('disk_unavailable', index=disk.index))
                 continue
             try:
                 perf, count = Performance(), DWORD()
                 if not self.api.DeviceIoControl(handle, IOCTL_DISK_PERFORMANCE, None, 0, c.byref(perf), c.sizeof(perf), c.byref(count), None):
                     raise self.api_error()
                 if count.value < c.sizeof(perf) or perf.read < 0 or perf.write < 0:
-                    raise ValueError('Invalid performance counter response')
+                    raise ValueError(Notice('invalid_counter'))
                 result.append(Sample(disk, perf.read, perf.write, self._epoch))
             except Exception as exc:
                 # Do not hammer a removed/inaccessible disk; explicit refresh recovers it.
                 self._failed.add(handle)
-                self.errors.append(f'Disk {disk.index}: {exc}; click Làm mới')
+                self.errors.append(Notice('disk_retry', index=disk.index, error=exc))
         return result
 
     def refresh_health_if_due(self):

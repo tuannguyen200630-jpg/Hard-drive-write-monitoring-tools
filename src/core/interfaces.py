@@ -1,6 +1,15 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
+
+class Notice:
+    def __init__(self, key, **values):
+        self.key = key
+        self.values = values
+
+    def __str__(self):
+        return f'{self.key}: {self.values}' if self.values else self.key
+
 @dataclass(frozen=True)
 class Disk:
     index: int

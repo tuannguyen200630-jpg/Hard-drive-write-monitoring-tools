@@ -7,6 +7,7 @@ import time
 from datetime import datetime
 from dataclasses import replace
 from ..core.monitor import Monitor
+from ..core.interfaces import Notice
 from ..storage.database import Database
 from .dashboard import SessionTotals, DashboardRow, tracked_days, export_history
 
@@ -25,7 +26,7 @@ class Runtime:
         self.wake = threading.Event()
         self.stopping = threading.Event()
         self.interval = 1.0
-        self.snapshot = ([], 'Đang tìm ổ đĩa…', {}, 0.0)
+        self.snapshot = ([], Notice('scanning'), {}, 0.0)
         self.revision = 0
         self.monitor = Monitor()
         self.session = SessionTotals()
@@ -61,7 +62,7 @@ class Runtime:
             try:
                 result = self.db.flush()
             except Exception as exc:
-                self.storage_error = str(exc)
+                self.storage_error = exc
                 raise
             self.storage_error = None
             return result
@@ -75,7 +76,7 @@ class Runtime:
             try:
                 self.flush()
             except Exception as exc:
-                self.events.put(('fatal', f'Không lưu được trước khi ngủ: {exc}'))
+                self.events.put(('fatal', Notice('before_sleep_error', error=exc)))
                 raise
 
     def resume(self):
@@ -116,8 +117,8 @@ class Runtime:
                 self.events.put(('done', name))
             except Exception as exc:
                 if name == 'refresh':
-                    self.discovery_error = str(exc)
-                self.events.put(('command_error', (name, str(exc))))
+                    self.discovery_error = exc
+                self.events.put(('command_error', (name, exc)))
 
     def sample_once(self):
         with self.lock:
@@ -148,21 +149,21 @@ class Runtime:
                 totals = self.session.add(reading)
                 rows.append(DashboardRow(reading, totals, self.session.seconds[disk.serial],
                                          self.db.stats(disk.serial, day), self.db.stats(disk.serial), tuple(points)))
-            status = '\n'.join(self.provider.errors) or f'{len(rows)} ổ đang theo dõi • {wall:%H:%M:%S}'
-            status += ' • Chế độ RAM-Only • Chỉ lưu khi Ngủ / Tắt máy'
+            status = list(self.provider.errors) or [Notice('monitored_drives', count=len(rows), time=f'{wall:%H:%M:%S}')]
+            status.append(Notice('ram_only'))
             if self.discovery_error:
-                status += f' • Không quét được metadata: {self.discovery_error}. Bấm Làm mới.'
+                status.append(Notice('metadata_error', error=self.discovery_error))
             if self.storage_error:
-                status += f' • Chưa lưu được: {self.storage_error}'
-            self.publish(rows, status)
+                status.append(Notice('pending_save_error', error=self.storage_error))
+            self.publish(rows, tuple(status))
 
     def run(self):
         try:
             try:
                 self.provider.refresh()
             except Exception as exc:
-                self.discovery_error = str(exc)
-                self.publish([], f'Không quét được ổ: {exc}. Bấm Làm mới để thử lại.')
+                self.discovery_error = exc
+                self.publish([], Notice('discovery_error', error=exc))
             while not self.stopping.is_set():
                 self.wake.clear()
                 started = self.clock()
@@ -173,7 +174,7 @@ class Runtime:
                 except Exception as exc:
                     with self.lock:
                         self.monitor.previous.clear()
-                    self.publish([], f'Lỗi bộ đếm: {exc}')
+                    self.publish([], Notice('counter_error', error=exc))
                 self.process_commands()
                 if not self.stopping.is_set() and not self.suspended:
                     self.provider.refresh_health_if_due()
@@ -181,7 +182,7 @@ class Runtime:
                     interval = self.interval
                 self.wake.wait(max(.05, interval - (self.clock() - started)))
         except Exception as exc:
-            self.events.put(('fatal', str(exc)))
+            self.events.put(('fatal', exc))
         finally:
             # A background failure is not permission to write: RAM remains until
             # an explicit action, power/session event, or interpreter exit.

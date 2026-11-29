@@ -4,12 +4,13 @@ import ctypes as c
 from collections import defaultdict
 import threading
 import time
+from .interfaces import Notice
 
 U32, U64 = c.c_uint32, c.c_uint64
 INVALID = c.c_void_p(-1).value
-CACHED, PHYSICAL, BOTH = 'I/O Hệ thống (File System / Cached)', 'Ổ đĩa thật (Physical - ETW)', 'Hiển thị song song cả 2'
-ALL = 'Tất cả ổ'
-ACTIVITY = ('Có phát sinh Đọc/Ghi (> 0 B)', 'Đang hoạt động tức thời (> 0 B/s)', 'Chỉ tiến trình có Ghi (> 0 B)', 'Tất cả tiến trình')
+CACHED, PHYSICAL, BOTH = 'cached', 'physical', 'both'
+ALL = 'all_drives'
+ACTIVITY = ('active_io', 'current_io', 'writers', 'all_processes')
 
 
 class ProcessEntry(c.Structure):
@@ -136,7 +137,7 @@ class Ledger:
         self.prev = records
         self.pending.clear()
 
-    def rows(self, source, drive, activity, search, volumes):
+    def rows(self, source, drive, activity, search, volumes, unknown=''):
         grouped = {}
         for (key, number), totals in self.total.items():
             cached = number is None
@@ -145,7 +146,7 @@ class Ledger:
             location = number if isinstance(number,str) else volumes.get(number, f'Disk {number}')
             if drive != ALL and drive != location:
                 continue
-            name, path = self.names.get(key, ('Chưa xác định', ''))
+            name, path = self.names.get(key, (unknown, ''))
             if search.casefold() not in name.casefold() and search not in str(key[0]):
                 continue
             name, path, disks, values = grouped.setdefault(key, (name, path, set(), [0]*8))
@@ -212,7 +213,7 @@ class KernelDiskTrace:
 class ProcessMonitor:
     def __init__(self, admin):
         self.admin = admin
-        self.status = 'Đang mở ETW…' if admin else 'Cần quyền Admin để tách riêng Đọc/Ghi Ổ thật (ETW); hiện đang hiển thị I/O Hệ thống (Cached)'
+        self.status = Notice('etw_starting' if admin else 'etw_admin')
         self.lock = threading.Lock()
         self.ledger = Ledger()
         self.pids, self.threads = {}, {}
@@ -254,9 +255,9 @@ class ProcessMonitor:
                 try:
                     self.extents = volume_extents()
                     self.trace = KernelDiskTrace(self.event)
-                    self.status = 'ETW trực tiếp • DiskIo'
+                    self.status = Notice('etw_live')
                 except Exception as exc:
-                    self.status = f'ETW không khả dụng: {exc}. Đang dùng Cached.'
+                    self.status = Notice('etw_unavailable', error=exc)
             last = time.monotonic()
             while not self.stop_event.is_set():
                 if self.refresh_requested.is_set():
@@ -273,7 +274,7 @@ class ProcessMonitor:
                 last = now
                 self.stop_event.wait(1)
         except Exception as exc:
-            self.status = str(exc)
+            self.status = Notice('process_error', error=exc)
         finally:
             if self.trace:
                 self.trace.stop()

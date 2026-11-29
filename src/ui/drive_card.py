@@ -2,7 +2,8 @@ import tkinter as tk
 import customtkinter as ctk
 from ..core.win32_disk import AtaHealth
 from ..core.monitor import format_bytes
-from .dashboard import format_duration
+from .dashboard import format_duration, format_total_duration
+from .i18n import TextBindings
 from .themes import Colors
 
 
@@ -12,9 +13,11 @@ def label(parent, text='', size=12, color='#F8FAFC', bold=False, **kwargs):
 
 
 class DriveCard(ctk.CTkFrame):
-    def __init__(self, parent, is_admin, palette):
+    def __init__(self, parent, is_admin, palette, locale):
         super().__init__(parent, corner_radius=12, border_width=1)
         self.colors = Colors()
+        self.texts = TextBindings(locale)
+        self.locale = locale
         self.colors.bind(self, fg_color='card', border_color='border')
         self.is_admin = is_admin
         self.points = ()
@@ -31,9 +34,9 @@ class DriveCard(ctk.CTkFrame):
         live = self.box(1, 0)
         session = self.box(1, 1)
         self.speeds, self.bars, self.amounts = [], [], []
-        self.caption(live, 'Tốc độ tức thời', 'muted', 11).pack(anchor='w')
-        self.caption(session, 'Phiên hiện tại', 'muted', 11).pack(anchor='w')
-        for title, role in [('Đọc', 'read'), ('Ghi', 'write')]:
+        self.texts.bind(self.caption(live, '', 'muted', 11), 'speed').pack(anchor='w')
+        self.texts.bind(self.caption(session, '', 'muted', 11), 'session').pack(anchor='w')
+        for role in ('read', 'write'):
             speed = self.caption(live, '', role)
             speed.configure(font=('Consolas', 16, 'bold'))
             speed.pack(anchor='w')
@@ -42,7 +45,7 @@ class DriveCard(ctk.CTkFrame):
             bar.pack(fill='x', pady=(1, 3))
             self.speeds.append(speed)
             self.bars.append(bar)
-            self.caption(session, title+' phiên', 'muted', 11).pack(anchor='w')
+            self.texts.bind(self.caption(session, '', 'muted', 11), f'session_{role}').pack(anchor='w')
             amount = self.caption(session, '', role, 16, True)
             amount.pack(anchor='w')
             self.amounts.append(amount)
@@ -88,36 +91,40 @@ class DriveCard(ctk.CTkFrame):
             self.wave.create_line(*coords, fill=color, width=1.5)
 
     def update_values(self, row, health=None):
+        tr = self.locale
         disk = row.reading.sample.disk
         self.model.configure(text=disk.model)
         self.identity.configure(text=f'PhysicalDrive{disk.index} • SN: {disk.serial}')
-        self.badge.configure(text=f'{disk.volumes}  ·  {disk.kind}')
-        for i, (title, speed) in enumerate(zip(('Đọc', 'Ghi'), (row.reading.read_speed, row.reading.write_speed))):
+        kind = tr('unknown') if disk.kind.upper() == 'UNKNOWN' else disk.kind
+        self.badge.configure(text=f'{disk.volumes}  ·  {kind}')
+        read_title, write_title = tr('read'), tr('write')
+        for i, (title, speed) in enumerate(zip((read_title, write_title), (row.reading.read_speed, row.reading.write_speed))):
             self.speeds[i].configure(text=f'{title}  {format_bytes(speed)}/s')
             self.bars[i].set(min(1, speed / 1e9))
             share = row.session[i] / (sum(row.session) or 1)
             self.amounts[i].configure(text=f'{format_bytes(row.session[i])}  ·  {share:.0%}')
         self.points = row.wave
         self.draw_wave()
-        days, hours = divmod(int(row.total[2]) // 3600, 24)
         def pair(values):
-            return f'Đọc: {format_bytes(values[0])}  |  Ghi: {format_bytes(values[1])}'
+            read, write = (format_bytes(value) if value is not None else '—' for value in values[:2])
+            return f'{read_title}: {read}  |  {write_title}: {write}'
         if disk.kind.upper() == 'HDD':
             details = []
             if isinstance(health, AtaHealth):
                 if health.hours is not None:
-                    details.append(f'Bật {health.hours} giờ')
+                    details.append(tr('power_on', hours=health.hours))
                 if health.temperature is not None:
                     details.append(f'{health.temperature}°C')
-            smart = ' • '.join(details) + ' (HDD không đếm TB ghi)' if details else 'Không hỗ trợ (HDD)'
+            smart = tr('hdd_details', details=' • '.join(details)) if details else tr('hdd_unsupported')
         elif isinstance(health, AtaHealth):
-            read, write = (format_bytes(v) if v is not None else '—' for v in (health.read, health.write))
-            smart = f'Đọc: {read}  |  Ghi: {write}'
+            smart = pair((health.read, health.write))
         else:
-            smart = pair(health) if health else ('Chưa có dữ liệu' if self.is_admin else 'Cần quyền Admin')
+            smart = pair(health) if health else tr('no_data' if self.is_admin else 'admin_required')
+        today = format_duration(row.today[2], compact=True, locale=tr)
+        total = format_total_duration(row.total[2], locale=tr)
         for widget, text in zip(self.lines, (
-            f'Hôm nay ({format_duration(row.today[2], compact=True)}):  {pair(row.today)}',
-            f'Tổng ({days} ngày • {hours}g):  {pair(row.total)}',
-            f'Trọn đời (SMART):  {smart}',
+            f"{tr('today')} ({today}):  {pair(row.today)}",
+            f"{tr('total')} ({total}):  {pair(row.total)}",
+            f"{tr('lifetime')}:  {smart}",
         )):
             widget.configure(text=text)

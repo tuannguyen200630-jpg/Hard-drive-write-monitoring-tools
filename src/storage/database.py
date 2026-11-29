@@ -5,6 +5,7 @@ import sqlite3
 import threading
 from contextlib import closing
 from pathlib import Path
+from ..core.interfaces import Notice
 
 
 class Database:
@@ -21,7 +22,7 @@ class Database:
             for suffix in ('-wal', '-journal'):
                 sidecar = Path(str(self.path) + suffix)
                 if sidecar.exists() and sidecar.stat().st_size:
-                    raise RuntimeError('Database có WAL/journal chưa xử lý. Hãy phục hồi/sao lưu bằng SQLite trước khi mở chế độ RAM-Only.')
+                    raise RuntimeError(Notice('database_recovery'))
             with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro&immutable=1', uri=True)) as connection:
                 columns = {r[1] for r in connection.execute('PRAGMA table_info(daily)')}
                 if columns:

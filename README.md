@@ -1,10 +1,10 @@
 # Physical Disk Monitor
 
-Ứng dụng Python 3.11+ 64-bit dành cho Windows 10/11, CustomTkinter Dark Mode và system tray. Theo dõi bộ đếm đọc/ghi trên từng `\\.\PhysicalDriveN` bằng `IOCTL_DISK_PERFORMANCE`; truy vấn descriptor bằng `IOCTL_STORAGE_QUERY_PROPERTY`. PowerShell Get-Disk/Get-PhysicalDisk/Get-Partition lấy metadata và ánh xạ phân vùng, WMI làm fallback. Loại ổ không xác định được hiển thị Unknown.
+A Python 3.11+ 64-bit application for Windows 10/11 with a CustomTkinter dark-mode UI and system tray support. It tracks read/write counters on each `\\.\PhysicalDriveN` using `IOCTL_DISK_PERFORMANCE`, and queries device descriptors using `IOCTL_STORAGE_QUERY_PROPERTY`. PowerShell `Get-Disk` / `Get-PhysicalDisk` / `Get-Partition` provide metadata and partition mapping, with WMI as a fallback. Drive types that cannot be determined are shown as Unknown.
 
-## Cài và chạy
+## Install and Run
 
-Mở Terminal quyền Administrator:
+Open a Terminal with Administrator rights:
 
 ```bat
 py -3.11 -m venv .venv
@@ -14,59 +14,58 @@ diskperf -y
 python -B -m src.main
 ```
 
-Khởi động lại Windows nếu bộ đếm chưa khả dụng. Đóng cửa sổ sẽ thu nhỏ xuống tray; chọn Mở dashboard hoặc Exit — Thoát hẳn trong menu tray. Không cần dịch vụ mạng. Lịch sử SQLite nằm ở `%LOCALAPPDATA%\PhysicalDiskMonitor\history.sqlite3`; sao lưu khi ứng dụng đã thoát. Mỗi serial có thống kê ngày và tổng đã theo dõi. Không cộng bộ đếm có sẵn ở lần lấy mẫu đầu tiên. Thiếu/trùng serial hoặc API lỗi sẽ hiển thị thông báo, không thay bằng dữ liệu giả.
+Restart Windows if the counters are still unavailable. Closing the window minimizes the app to the tray; choose Open dashboard or Exit in the tray menu to quit completely. No network service is required. SQLite history is stored at `%LOCALAPPDATA%\PhysicalDiskMonitor\history.sqlite3`; back it up only after the app has exited. Each serial number has daily statistics and an all-time tracked total. Counters already present at the first sample are not added. Missing/duplicate serials or API errors display a notice instead of being replaced with fake data.
 
-## Kiểm thử và đóng gói
+## Testing and Packaging
 
 ```bat
 python -m pytest -q
 build.bat
 ```
 
-Build trên Windows với Python 64-bit; kết quả `dist\PhysicalDiskMonitor.exe` chạy theo quyền người dùng hiện tại (không ép UAC để hỗ trợ HKCU Run); có thể chọn Run as administrator khi cần. Trên Linux chỉ cài pytest trong virtualenv rồi chạy `python -m pytest -q`; không cài pywin32 hoặc chạy GUI Windows. Mock provider chỉ dùng cho test.
+Build on Windows with 64-bit Python. The resulting `dist\PhysicalDiskMonitor.exe` runs with the current user's privileges (UAC is not forced, in order to support the HKCU Run key); you can choose Run as administrator when needed. On Linux, only install pytest in a virtualenv and run `python -m pytest -q`; do not install pywin32 or run the Windows GUI. The mock provider is for tests only.
 
-## Ý nghĩa số đo và giới hạn
+## What the Numbers Mean and Their Limits
 
-Đây là byte I/O hoàn tất ở lớp thiết bị Windows, **không phải** byte vật lý bên trong NAND: write amplification, cache firmware, RAID/Storage Spaces, nén và wear leveling không thể được đo chính xác bằng API này. Ổ ảo/RAID có thể đại diện cho một thiết bị logic thay vì từng ổ thành viên. Không tuyên bố đo NAND. Dữ liệu trọn đời NVMe, nếu driver hỗ trợ, lấy từ Health Log của controller và là Data Units do controller báo cáo, không phải lượng ghi NAND; một controller nhiều namespace có thể báo tổng dùng chung.
+These are bytes of I/O completed at the Windows device layer, **not** physical bytes inside the NAND: write amplification, firmware cache, RAID/Storage Spaces, compression, and wear leveling cannot be measured accurately through this API. Virtual drives/RAID may represent a single logical device rather than each member drive. The app does not claim to measure NAND. Lifetime NVMe data, if supported by the driver, comes from the controller's Health Log and consists of Data Units reported by the controller, not NAND writes; a controller with multiple namespaces may report a shared total.
 
-Đơn vị thập phân: KB=1000 B, MB=1000000 B. Delta dùng integer Python, không tràn 32/64-bit. Khi bộ đếm giảm, thiết bị mất kết nối hoặc đổi index, lấy lại baseline. Khoảng lấy mẫu dài hơn 5 giây giữ delta nhưng bỏ tốc độ tức thời để tránh hiểu nhầm sau sleep. Không thể khôi phục lượng I/O trong lúc ứng dụng tắt hoặc giữa lần ghi cuối và crash; reset mà bộ đếm mới đã vượt giá trị cũ không thể nhận diện chắc chắn. Delta đi qua nửa đêm được gán vào ngày kết thúc lấy mẫu, không phân bổ chính xác tới từng ngày. Serial không chuẩn hoặc trùng sẽ không được gộp tùy tiện.
+Decimal units: KB = 1000 B, MB = 1000000 B. Deltas use Python integers, so there is no 32/64-bit overflow. When a counter decreases, a device disconnects, or the index changes, the baseline is re-taken. A sampling interval longer than 5 seconds keeps the delta but discards the instantaneous speed to avoid misleading values after sleep. I/O that occurs while the app is closed, or between the last write and a crash, cannot be recovered; a reset where the new counter has already exceeded the old value cannot be reliably detected. A delta that crosses midnight is assigned to the day the sample ends, not split precisely across days. Non-standard or duplicate serials are not merged arbitrarily.
 
-## Xác nhận bắt buộc trên Windows trước phát hành
+## Required Verification on Windows Before Release
 
-Kiểm tra NVMe/SATA SSD/HDD thật; đối chiếu Disk Management và Performance Monitor PhysicalDisk Disk Read/Write Bytes/sec, tạo file thử trên ổ đích, kiểm tra sleep/wake, tháo/cắm ổ, đổi cổng, tray, mở lại lịch sử, quyền truy cập và exe trên máy sạch. Các kiểm tra phần cứng/GUI này chưa được thực hiện trong môi trường Linux.
+Test with real NVMe/SATA SSD/HDD drives; cross-check against Disk Management and Performance Monitor's PhysicalDisk Disk Read/Write Bytes/sec; create test files on the target drive; test sleep/wake, drive unplug/replug, port changes, tray, reopening history, access permissions, and the exe on a clean machine. These hardware/GUI checks have not been performed in the Linux environment.
 
-## Chế độ RAM-Only và chạy ngầm
+## RAM-Only Mode and Background Operation
 
-- Vòng đo 0.5/1/2 giây chỉ truy vấn `IOCTL_DISK_PERFORMANCE` trên handle giữ sẵn (`dwDesiredAccess=0`) và cộng RAM. Không quét PowerShell/WMI, mở lại handle, ghi log hoặc commit SQL mỗi giây.
-- Metadata chỉ quét lúc khởi động và khi bấm **Làm mới**. Sau khi cắm/rút ổ, thay đổi phân vùng hoặc một handle bị lỗi, hãy bấm nút này. Handle lỗi ngừng bị truy vấn; tất cả handle được đóng khi kết thúc worker. Làm mới tạo baseline mới, không cộng sai phần chênh giữa thiết bị cũ và mới.
-- NVMe Health dùng `IOCTL_STORAGE_QUERY_PROPERTY` riêng lúc khởi động, sau đó không sớm hơn 15 phút/lần. Đếm 128-bit, mỗi Data Unit = 512000 byte. SATA/USB/driver không hỗ trợ sẽ hiển thị chưa có dữ liệu, không fallback sang truy vấn SMART WMI liên tục. Bấm Làm mới không vượt giới hạn 15 phút của Health.
-- SQLite không có timer lưu định kỳ. Khi khởi động, database hiện có chỉ được đọc immutable/read-only vào RAM; nếu chưa có file thì không tạo file/thư mục. Vòng đo, UI và lịch sử đều dùng RAM. Chỉ flush khi Sleep/Hibernate, shutdown/restart/logoff, atexit hoặc thao tác Reset phiên/Xuất CSV/Thoát hẳn. Tổng Hôm nay và Tổng cộng trên UI gồm cả dữ liệu chưa flush.
-- Cấu hình SQLite: `journal_mode=MEMORY`, `synchronous=NORMAL`, `temp_store=MEMORY`. Không tạo WAL/journal trên đĩa trong hoạt động mới; chỉ mở kết nối ghi khi flush. Nếu phát hiện WAL/journal cũ có dữ liệu, app báo cần phục hồi trước thay vì tự ghi để recovery lúc startup. Không xóa thủ công các file này.
-- Khi flush lỗi, RAM được giữ nguyên, UI báo lỗi và dừng tự thử ghi lặp lại; sửa quyền/dung lượng đĩa rồi dùng Reset/Xuất CSV/Thoát hẳn để thử lưu lại. Không xác nhận thoát thành công khi flush lỗi.
-- Dấu **X** chỉ ẩn xuống tray. Nút **Thoát hẳn** hoặc menu **Exit — Thoát hẳn** mới đóng ứng dụng. Khi ẩn, worker vẫn đo nhưng không cập nhật/vẽ widget; chỉ một snapshot mới nhất được giữ, không tích hàng đợi frame. Mở lại cửa sổ vẽ snapshot ngay.
+- The 0.5/1/2-second measurement loop only queries `IOCTL_DISK_PERFORMANCE` on already-open handles (`dwDesiredAccess=0`) and accumulates in RAM. It does not scan PowerShell/WMI, reopen handles, write logs, or commit SQL every second.
+- Metadata is scanned only at startup and when **Refresh** is clicked. After plugging/unplugging a drive, changing partitions, or when a handle fails, click this button. A failed handle stops being queried; all handles are closed when the worker ends. Refresh creates a new baseline and does not wrongly add the difference between the old and new devices.
+- NVMe Health uses a separate `IOCTL_STORAGE_QUERY_PROPERTY` at startup, then no more often than once every 15 minutes. Counters are 128-bit, and each Data Unit = 512000 bytes. SATA/USB/unsupported drivers show "no data yet" and do not fall back to continuous WMI SMART queries. Clicking Refresh does not bypass the 15-minute Health limit.
+- SQLite has no periodic save timer. At startup, an existing database is read immutable/read-only into RAM; if no file exists, no file/folder is created. The measurement loop, UI, and history all use RAM. Data is flushed only on Sleep/Hibernate, shutdown/restart/logoff, `atexit`, or the Reset session / Export CSV / Exit actions. The Today and All-time totals in the UI include data that has not yet been flushed.
+- SQLite configuration: `journal_mode=MEMORY`, `synchronous=NORMAL`, `temp_store=MEMORY`. No WAL/journal is created on disk during normal operation; a write connection is opened only during a flush. If an old WAL/journal containing data is detected, the app reports that recovery is needed first rather than writing for recovery at startup. Do not delete these files manually.
+- When a flush fails, RAM is kept intact, the UI reports the error, and automatic retries stop; fix permissions/disk space, then use Reset / Export CSV / Exit to try saving again. A successful exit is not confirmed when the flush fails.
+- The **X** button only hides the app to the tray. Only the **Exit** button or the tray menu item **Exit** closes the application. While hidden, the worker keeps measuring but does not update/draw widgets; only the latest snapshot is kept, with no frame queue buildup. Reopening the window draws the snapshot immediately.
 
-Khởi động trực tiếp vào tray:
+Start directly in the tray:
 
 ```bat
 python -B -m src.main --minimized
-rem Hoặc bản đóng gói:
+rem Or the packaged build:
 PhysicalDiskMonitor.exe --minimized
 ```
 
-Switch **Khởi động cùng Windows** tạo/xóa duy nhất giá trị `PhysicalDiskIOMonitor` tại `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Lệnh có đường dẫn tuyệt đối, quote đúng khoảng trắng, kèm `--minimized`; bản nguồn ưu tiên `pythonw.exe -B` để không tạo bytecode cache. Giữ vị trí exe/virtualenv cố định, hoặc tắt/bật lại switch sau khi di chuyển. Đây là autostart khi người dùng đăng nhập, không phải Windows service; không tự nâng quyền. `diskperf -y` cần Administrator một lần; quyền đọc cụ thể còn phụ thuộc driver/chính sách Windows.
+The **Start with Windows** switch creates/removes exactly one value, `PhysicalDiskIOMonitor`, at `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. The command uses an absolute path, correctly quotes paths with spaces, and includes `--minimized`; the source build prefers `pythonw.exe -B` so no bytecode cache is created. Keep the exe/virtualenv location fixed, or toggle the switch off and on again after moving it. This is autostart at user logon, not a Windows service, and it does not self-elevate. `diskperf -y` needs Administrator once; the exact read permissions still depend on the driver/Windows policy.
 
-### Giới hạn độ bền và xác nhận hiệu quả
+### Durability Limits and Verifying Effectiveness
 
-Ứng dụng flush đồng bộ khi nhận `WM_POWERBROADCAST / PBT_APMSUSPEND` trước Sleep/Hibernate và dừng nhận mẫu đến Resume. `PBT_APMRESUMEAUTOMATIC` (cùng thông báo resume thủ công) xóa baseline cũ, không cộng thời gian ngủ hay delta qua ngủ. Mẫu đang chạy dở từ trước suspend cũng bị loại. App cũng flush khi nhận `WM_QUERYENDSESSION`; `WM_ENDSESSION` thực sự kết thúc phiên sẽ ngừng nhận mẫu và flush. `atexit` là lớp dự phòng khi Python thoát bình thường. Không có bảo đảm khi mất điện, Task Manager End task, OS cưỡng bức kết thúc hoặc driver bị treo. Có thể mất **toàn bộ dữ liệu kể từ lần lưu theo sự kiện gần nhất**, không còn giới hạn 5 phút; journal trong RAM còn làm tăng rủi ro hỏng database nếu crash trong lúc commit. Đây là đánh đổi có chủ đích của cấu hình ít ghi được yêu cầu.
+The app flushes synchronously when it receives `WM_POWERBROADCAST / PBT_APMSUSPEND` before Sleep/Hibernate, and stops sampling until Resume. `PBT_APMRESUMEAUTOMATIC` (along with the manual resume notification) clears the old baseline and does not add sleep time or deltas across sleep. A sample that was in progress before suspend is also discarded. The app also flushes on `WM_QUERYENDSESSION`; a real `WM_ENDSESSION` that ends the session stops sampling and flushes. `atexit` is a fallback layer when Python exits normally. There are no guarantees on power loss, Task Manager End task, forced OS termination, or a hung driver. **All data since the most recent event-driven save may be lost**; there is no longer a 5-minute bound. The in-RAM journal also increases the risk of database corruption if a crash occurs during a commit. This is a deliberate trade-off of the requested low-write configuration.
 
-Không cam kết ghi vật lý đúng 0: vẫn có ghi tại các sự kiện cho phép, CSV/Registry theo thao tác, cache/paging của OS, hoạt động driver và giải nén PyInstaller onefile khi khởi động. Linux tests kiểm chứng cấu trúc lời gọi, không lưu theo timer và lưu theo sự kiện; cần đo lại trên Windows bằng Resource Monitor/Process Monitor qua ít nhất 10 phút để xác nhận mức ghi của ứng dụng và `Service Host: Windows Event Log`. Không sửa hoặc tắt dịch vụ Event Log của Windows.
+Exactly zero physical writes is not guaranteed: writes still occur at permitted events, CSV/Registry per user action, OS cache/paging, driver activity, and PyInstaller onefile extraction at startup. Linux tests verify call structure, no timer-based saving, and event-based saving; the app's write level and `Service Host: Windows Event Log` must be re-measured on Windows using Resource Monitor/Process Monitor over at least 10 minutes. Do not modify or disable the Windows Event Log service.
 
+## Tracked Time and Daily History
 
-## Thời gian đo và lịch sử ngày
-
-- Header hiển thị `Phiên hiện tại (01g 24p 15s)`; mỗi thẻ có thời gian đo riêng của ổ. Reset phiên đặt số byte và đồng hồ phiên về 0 sau khi lưu lịch sử thành công.
-- Đồng hồ cộng các khoảng giữa hai mẫu hợp lệ liên tiếp bằng thời gian monotonic, gồm cả lúc ổ không phát sinh I/O. Không cộng khoảng ngủ, lúc không có mẫu, reset counter, đổi epoch hoặc khoảng gián đoạn quá 5 giây. Đồng hồ Header không nhân lên theo số ổ.
-- `Hôm nay (đã đo …)` và `Tổng cộng (X ngày • Y giờ)` gắn byte với tổng **thời gian có đo**, không phải số ngày theo lịch từ lúc cài. Một ngày tổng cộng là 24 giờ đo. Thời gian được chia theo nửa đêm giờ địa phương; byte của khoảng cắt qua nửa đêm vẫn gán vào ngày kết thúc mẫu vì không thể biết chính xác byte được chuyển lúc nào trong khoảng đó.
-- Schema thêm `tracked_seconds` (REAL, cộng dồn phần giây) và `model`. Schema cũ chỉ được migrate vào lần flush được phép, không ghi khi startup. Byte lịch sử được giữ nguyên; ngày cũ chưa có thời gian đo giữ 0, không ước đoán. Vì vậy thời gian hiển thị chỉ bao gồm các khoảng được ghi nhận từ bản nâng cấp này.
-- **Lịch sử ngày** mở bảng Ngày / Thời gian đo / Tên ổ cứng / Serial / Tổng Đọc / Tổng Ghi, gồm dữ liệu cũ và dữ liệu còn trong RAM. Nút Cập nhật bảng chỉ đọc RAM. CSV có thêm `TrackedSeconds` và `Model`.
-- **Mở thư mục dữ liệu** mở Explorer chọn đúng `%LOCALAPPDATA%\PhysicalDiskMonitor\history.sqlite3` (giữ tên file cũ để không mất lịch sử). Nếu chưa có lần flush nào, app mở thư mục cha hiện có và báo file chưa được tạo; thao tác này không ép lưu database.
+- The header shows `Current session (01h 24m 15s)`; each card has its own per-drive tracked time. Reset session sets the byte counts and the session clock to 0 after history has been saved successfully.
+- The clock sums the intervals between two consecutive valid samples using monotonic time, including when the drive has no I/O. It does not add sleep intervals, periods without samples, counter resets, epoch changes, or gaps longer than 5 seconds. The header clock is not multiplied by the number of drives.
+- `Today (measured …)` and `All-time (X days • Y hours)` tie bytes to the total **tracked time**, not the number of calendar days since installation. One all-time day equals 24 tracked hours. Time is split at local midnight; bytes in an interval crossing midnight are still assigned to the day the sample ends, because it is impossible to know exactly when the bytes were transferred within that interval.
+- The schema adds `tracked_seconds` (REAL, accumulating fractional seconds) and `model`. An old schema is migrated only on a permitted flush, not written at startup. Historical bytes are preserved; older days without tracked time stay at 0 and are not estimated. Therefore the displayed time only includes intervals recorded since this upgrade.
+- **Daily history** opens a table with Date / Tracked time / Drive name / Serial / Total Read / Total Write, including older data and data still in RAM. The Update table button only reads RAM. The CSV adds `TrackedSeconds` and `Model`.
+- **Open data folder** opens Explorer with `%LOCALAPPDATA%\PhysicalDiskMonitor\history.sqlite3` selected (the old file name is kept so history is not lost). If no flush has happened yet, the app opens the existing parent folder and reports that the file has not been created; this action does not force the database to be saved.
